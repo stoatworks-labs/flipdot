@@ -1,0 +1,125 @@
+{
+  "SW Flipdot": {
+    "kind": "effect",
+    "uid": "FD01",
+    "keep": [
+      "Columns",
+      "Rows",
+      "Update",
+      "Interval",
+      "Audio",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Factory Default",
+        "params": {
+          "Layout": "Square",
+          "Disc Size": 0.85,
+          "Colour": "Yellow",
+          "Scan": "Column by Column",
+          "Scan Rate": 0.5927,
+          "Only Changes": true,
+          "Flip Time": 0.3925,
+          "Rebound": 0.5,
+          "Stuck": 0.015,
+          "Late": 0.04,
+          "Dither": "Bayer 4x4",
+          "Threshold": 0.25,
+          "Light Angle": 0.3
+        }
+      },
+      {
+        "name": "Slow Swing",
+        "params": {
+          "Layout": "Square",
+          "Disc Size": 0.85,
+          "Colour": "Yellow",
+          "Scan": "Column by Column",
+          "Scan Rate": 0.2917,
+          "Only Changes": true,
+          "Flip Time": 0.87,
+          "Rebound": 1.0,
+          "Stuck": 0.015,
+          "Late": 0.04,
+          "Dither": "Bayer 4x4",
+          "Threshold": 0.25,
+          "Light Angle": 0.75
+        }
+      },
+      {
+        "name": "Fine Diffused",
+        "params": {
+          "Layout": "Square",
+          "Disc Size": 0.85,
+          "Colour": "Yellow",
+          "Scan": "Column by Column",
+          "Scan Rate": 0.7254,
+          "Only Changes": true,
+          "Flip Time": 0.3925,
+          "Rebound": 0.5,
+          "Stuck": 0.015,
+          "Late": 0.04,
+          "Dither": "Floyd-Steinberg",
+          "Threshold": 0.25,
+          "Light Angle": 0.3
+        }
+      },
+      {
+        "name": "Worn Sign",
+        "params": {
+          "Layout": "Square",
+          "Disc Size": 0.85,
+          "Colour": "Yellow",
+          "Scan": "Column by Column",
+          "Scan Rate": 0.5927,
+          "Only Changes": true,
+          "Flip Time": 0.3925,
+          "Rebound": 0.75,
+          "Stuck": 1.0,
+          "Late": 1.0,
+          "Dither": "Bayer 4x4",
+          "Threshold": 0.25,
+          "Light Angle": 0.3
+        }
+      },
+      {
+        "name": "Shiver Refresh",
+        "params": {
+          "Layout": "Square",
+          "Disc Size": 0.85,
+          "Colour": "Yellow",
+          "Scan": "Row by Row",
+          "Scan Rate": 0.5927,
+          "Only Changes": false,
+          "Flip Time": 0.5233,
+          "Rebound": 1.0,
+          "Stuck": 0.015,
+          "Late": 0.04,
+          "Dither": "Bayer 4x4",
+          "Threshold": 0.25,
+          "Light Angle": 0.3
+        }
+      },
+      {
+        "name": "Station White",
+        "params": {
+          "Layout": "Offset",
+          "Disc Size": 0.9167,
+          "Colour": "White",
+          "Scan": "Column by Column",
+          "Scan Rate": 0.7254,
+          "Only Changes": true,
+          "Flip Time": 0.3925,
+          "Rebound": 0.5,
+          "Stuck": 0.015,
+          "Late": 0.04,
+          "Dither": "Threshold",
+          "Threshold": 0.25,
+          "Light Angle": 0.3
+        }
+      }
+    ]
+  }
+}

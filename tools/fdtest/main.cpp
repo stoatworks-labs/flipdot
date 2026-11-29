@@ -12,9 +12,11 @@
         fdtest --out /tmp/f.png [--size WxH] [--frames N] [--set "Name=v"]...
         fdtest --list | --names
         fdtest --wipe | --changes | --bistable | --stuck | --rotation | --resize | --prime
+        fdtest --repeats | --hostclock | --glstate | --alpha    the host's habits
+        fdtest --construct      the first constructor: its cost, and no disk
         fdtest --negative       every check against its broken model, must FAIL
         fdtest --bench
-        fdtest --pipe --size WxH [--fps N] [--frames N] [--script cues.txt]
+        fdtest --pipe --size WxH [--fps N] [--frames N] [--script cues.txt] [--repeat N]
 
     Every check runs at 640x360 and at 320x180 -- the raster CI uses -- and
     reports each. FDTEST_RENDERER=software asks for Apple's software renderer
@@ -46,11 +48,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -328,12 +333,33 @@ struct Session
 	/// >= 0: drive the clock the way Resolume does, in milliseconds from here.
 	double clockOffsetMs = -1.0;
 
+	/// With clockOffsetMs: leave the unit to the plugin to measure, as in
+	/// Resolume, and wait out the first `pacedFrames` frames in real time so
+	/// there is a real clock to measure it against (`--hostclock`).
+	bool measuredClock = false;
+	int pacedFrames    = 0;
+	std::chrono::steady_clock::time_point pacedStart;
+
+	/// Draws of every frame at the same host time, as Resolume draws each
+	/// instant for the preview, the output and the thumbnails. The picture
+	/// read back is the last draw's.
+	int repeat = 1;
+
+	/// Called just before and just after every ProcessOpenGL, for
+	/// `--glstate`.
+	std::function< void() > beforeDraw, afterDraw;
+
+	/// Whether the onset detector fired on the first draw of the last frame:
+	/// the draw that advances, where an onset is decided.
+	bool firstDrawFired = false;
+
 	bool init()
 	{
-		if( clockOffsetMs >= 0.0 )
-			plugin.ForceMillisecondsClock();
-		else
+		//A measured clock is not forced at all: the plugin decides the unit.
+		if( clockOffsetMs < 0.0 )
 			plugin.ForceSecondsClock();
+		else if( !measuredClock )
+			plugin.ForceMillisecondsClock();
 		FFGLViewportStruct vp = {};
 		vp.width              = 16;
 		vp.height             = 16;
@@ -454,6 +480,11 @@ struct Session
 	{
 		for( int i = 0; i < kAudioBins; ++i )
 			plugin.SetParamElementValue( PT_AUDIO, static_cast< unsigned >( i ), bins[ i ] );
+		if( frameIndex == 0 )
+			pacedStart = std::chrono::steady_clock::now();
+		if( frameIndex < pacedFrames )
+			std::this_thread::sleep_until( pacedStart + std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+			                                                std::chrono::duration< double >( frameIndex / fps ) ) );
 		if( clockOffsetMs >= 0.0 )
 			plugin.SetTime( clockOffsetMs + static_cast< double >( frameIndex ) * 1000.0 / fps );
 		else
@@ -470,12 +501,21 @@ struct Session
 		process.inputTextures          = inputs;
 		process.HostFBO                = fbo;
 
-		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
-			std::fprintf( stderr, "fdtest: ProcessOpenGL failed on frame %d\n", frameIndex - 1 );
+		for( int draw = 0; draw < std::max( repeat, 1 ); ++draw )
+		{
+			glBindFramebuffer( GL_FRAMEBUFFER, fbo );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( beforeDraw )
+				beforeDraw();
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				std::fprintf( stderr, "fdtest: ProcessOpenGL failed on frame %d\n", frameIndex - 1 );
+			if( draw == 0 )
+				firstDrawFired = plugin.OnsetFiredForTest();
+			if( afterDraw )
+				afterDraw();
+		}
 
 		Image img;
 		img.width  = width;
@@ -1245,6 +1285,717 @@ void checkPrime( const Debug& debug )
 }
 
 //---------------------------------------------------------------------------
+// --repeats: Resolume draws each instant two or more times (preview, output,
+// thumbnails) with SetTime repeating the same time. Every scenario is filmed
+// drawing each frame once and drawing it three times at the same host time,
+// and the two films must be the same byte for byte.
+//
+// Up to v0.2.0 every draw advanced. The sign happens to be the identity at a
+// zero delta (no line is visited, no disc moves), so a repeat changed nothing
+// there; the onset detector was not. A repeat compared the spectrum with
+// itself, a flux of zero, and that zero became the "last flux" the next real
+// frame's rising-edge test is against, so under Resolume every frame counted
+// as rising and a flux that was falling but still above the floor fired
+// again once the 100 ms refractory had passed: an extra update, latching
+// the clip a few frames later, on the tail of every swell (splitflap's bug,
+// in the same detector). Continuous also read the means back on every draw:
+// a GPU stall per draw, not per instant.
+//---------------------------------------------------------------------------
+
+/// The test card moved `shift` pixels left, wrapped round.
+Image drifted( const Image& still, int shift )
+{
+	Image moved = still;
+	shift       = ( shift % still.width + still.width ) % still.width;
+	for( int y = 0; y < still.height; ++y )
+		for( int x = 0; x < still.width; ++x )
+			std::memcpy( &moved.px[ ( static_cast< size_t >( y ) * still.width + x ) * 4 ],
+			             &still.px[ ( static_cast< size_t >( y ) * still.width + ( x + shift ) % still.width ) * 4 ], 4 );
+	return moved;
+}
+
+/// Onset material: a swell every 40 frames, its root magnitude rising fast
+/// and then ever more slowly for 25 frames, then silence. The first frame of
+/// a swell is the rise; the flux after it keeps falling, and stays above
+/// 2.5 x the floor for a while after the refractory has passed.
+float swell( int frame )
+{
+	const int k = frame % 40;
+	if( k >= 25 )
+		return 0.0001f;
+	const float root = 0.1f + 0.05f * static_cast< float >( k ) - 0.0006f * static_cast< float >( k * k );
+	return root * root;
+}
+
+struct Scenario
+{
+	const char* name;
+	int frames;
+	std::function< void( Session& ) > setup;
+	std::function< void( Session&, int ) > perFrame;
+};
+
+std::vector< Scenario > repeatScenarios()
+{
+	return {
+		{ "Continuous, the defaults, the card drifting", 90, []( Session& ) {}, []( Session&, int ) {} },
+		{ "Interval 0.25 s", 90,
+		  []( Session& s ) {
+			  s.set( "Update", static_cast< float >( kUpdateInterval ) );
+			  s.set( "Interval", IntervalToParam( 0.25 ) );
+		  },
+		  []( Session&, int ) {} },
+		{ "Manual, Update Now on frames 20 and 50, Refresh All on 70", 90,
+		  []( Session& s ) { s.set( "Update", static_cast< float >( kUpdateManual ) ); },
+		  []( Session& s, int f ) {
+			  if( f == 20 || f == 50 )
+				  s.press();
+			  if( f == 70 )
+				  s.pressRefresh();
+		  } },
+		{ "Onset, a swell every 40 frames", 160, []( Session& s ) { s.set( "Update", static_cast< float >( kUpdateOnset ) ); },
+		  []( Session& s, int f ) { s.setAudio( swell( f ) ); } },
+		{ "Continuous, a regrid to 63 x 35 on frame 30", 60, []( Session& ) {},
+		  []( Session& s, int f ) {
+			  if( f == 30 )
+			  {
+				  s.set( "Columns", 63.0f );
+				  s.set( "Rows", 35.0f );
+			  }
+		  } },
+	};
+}
+
+std::vector< Image > film( const Scenario& sc, const Raster& r, int repeat, const Debug& debug, int* fires = nullptr )
+{
+	std::vector< Image > out;
+	Session s;
+	s.repeat = repeat;
+	s.plugin.SetDebugForTest( debug );
+	if( !s.init() )
+		return out;
+	sc.setup( s );
+	const Image still = card( r.width, r.height );
+	for( int f = 0; f < sc.frames; ++f )
+	{
+		s.setInput( drifted( still, 3 * f ) );
+		sc.perFrame( s, f );
+		out.push_back( s.frame() );
+		if( fires && s.firstDrawFired )
+			++*fires;
+	}
+	return out;
+}
+
+void checkRepeats( const Debug& debug )
+{
+	for( const Raster& r : kRasters )
+		for( const Scenario& sc : repeatScenarios() )
+		{
+			int fires = 0, firesThrice = 0;
+			const std::vector< Image > once = film( sc, r, 1, debug, &fires );
+			const std::vector< Image > tri  = film( sc, r, 3, debug, &firesThrice );
+			int differ = 0, first = -1;
+			for( size_t f = 0; f < once.size() && f < tri.size(); ++f )
+				if( !( once[ f ] == tri[ f ] ) )
+				{
+					++differ;
+					if( first < 0 )
+						first = static_cast< int >( f );
+				}
+			const bool complete = once.size() == static_cast< size_t >( sc.frames ) && tri.size() == once.size();
+			report( complete && differ == 0 && fires == firesThrice,
+			        "%dx%d: %s: three draws an instant against one, %d of %d frames differ (first %d); onsets fired %d drawn once, %d drawn three times",
+			        r.width, r.height, sc.name, differ, sc.frames, first, fires, firesThrice );
+		}
+}
+
+//---------------------------------------------------------------------------
+// --hostclock: the plugin's own clock as Resolume drives it.
+//
+// Every other check forces the clock's unit. Resolume does not: the plugin
+// measures it (Clock.h), runs on the real clock until four frames agree, and
+// then moves on to the host's time. Here SetTime is milliseconds from
+// 499,000,000 ms, the unit is NOT forced, and the first twelve frames are
+// paced in real time so the unit is measured rather than told. Up to v0.2.0
+// the reading stepped across the two clocks on the switch frame, from a
+// fraction of a second to 499,000 s, and the sign took that step: the 0.25 s
+// clamp moved the driver a quarter of a second of lines at once and every
+// disc in the air a quarter of a second of its swing, Interval mode took it
+// as its tick, and the onset floor snapped to that one frame's flux.
+//
+// The pre-switch frames run on the real clock, which is the real clock: the
+// first draw's cost and the scheduler's jitter in them (4-5 ms measured)
+// carry into the landing frames, so the wipe here is held to two frames
+// either way, not to --wipe's exact frame (the step it catches is 15).
+//---------------------------------------------------------------------------
+void resolumeClock( Session& s )
+{
+	s.clockOffsetMs = 499.0e6;
+	s.measuredClock = true;
+	s.pacedFrames   = 12;
+}
+
+void checkHostClock( const Debug& debug )
+{
+	for( const Raster& raster : kRasters )
+	{
+		constexpr int columns = 16, rows = 9;
+		const Grid g { raster.width, raster.height, columns, rows };
+		auto yellow = [ & ]( const Image& img ) {
+			int n = 0;
+			for( int r = 0; r < rows; ++r )
+				for( int c = 0; c < columns; ++c )
+					n += sideAt( img, g, c, r ) ? 1 : 0;
+			return n;
+		};
+
+		//A wipe pressed on frame 0, across the switch: --wipe's sign (25
+		//lines a second, a 6.5-frame swing, lit from 80 degrees), so line L
+		//lands on frame ceil( 2.4 L + 6.5 ). From the frame the unit is
+		//decided on, the reading must step by exactly one frame: before it,
+		//it is the real clock, whose steps are whatever real time the paced
+		//frames took (reported, not held to anything).
+		{
+			constexpr double rate = 25.0, flipFrames = 6.5;
+			Session s;
+			resolumeClock( s );
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			plainSign( s, columns, rows );
+			s.set( "Scan Rate", ScanRateToParam( rate ) );
+			s.set( "Flip Time", FlipTimeToParam( flipFrames / 60.0 ) );
+			s.set( "Light Angle", 1.0f );
+			s.setInput( flatCard( g, true ) );
+			s.press();
+			const int run = static_cast< int >( std::ceil( ( columns - 1 ) * 60.0 / rate + flipFrames ) ) + 12;
+			std::vector< std::vector< uint64_t > > hashes;
+			double last = 0.0, worst = 0.0, worstBefore = 0.0;
+			int decidedOn = -1;
+			for( int f = 0; f < run; ++f )
+			{
+				const Image img      = s.frame();
+				const double reading = s.plugin.ClockForTest().Seconds();
+				if( decidedOn < 0 && std::string( s.plugin.ClockForTest().Unit() ) != "undecided" )
+					decidedOn = f;
+				if( f > 0 )
+				{
+					const double off = std::fabs( ( reading - last ) - 1.0 / s.fps );
+					if( decidedOn >= 0 )
+						worst = std::max( worst, off );
+					else
+						worstBefore = std::max( worstBefore, off );
+				}
+				last = reading;
+				std::vector< uint64_t > h( static_cast< size_t >( columns * rows ) );
+				for( int r = 0; r < rows; ++r )
+					for( int c = 0; c < columns; ++c )
+						h[ static_cast< size_t >( r * columns + c ) ] = cellHash( img, g, c, r );
+				hashes.push_back( h );
+			}
+			int off = 0, exact = 0, worstFrames = 0;
+			for( int r = 0; r < rows; ++r )
+				for( int c = 0; c < columns; ++c )
+				{
+					const size_t i = static_cast< size_t >( r * columns + c );
+					int settled    = 0;
+					for( int f = 0; f < run; ++f )
+						if( hashes[ static_cast< size_t >( f ) ][ i ] != hashes.back()[ i ] )
+							settled = f + 1;
+					const int want = static_cast< int >( std::ceil( c * 60.0 / rate + flipFrames ) );
+					worstFrames    = std::max( worstFrames, std::abs( settled - want ) );
+					off += std::abs( settled - want ) > 2 ? 1 : 0;
+					exact += settled == want ? 1 : 0;
+				}
+			const std::string unit = s.plugin.ClockForTest().Unit();
+			report( unit == "milliseconds" && decidedOn > 0, "%dx%d: the unit was measured as %s, on frame %d", raster.width, raster.height, unit.c_str(), decidedOn );
+			report( worst < 1.0e-6, "%dx%d: from the switch on, the clock's worst step off one frame: %.3g s (under 1 us; on the real clock before it, %.3g s)",
+			        raster.width, raster.height, worst, worstBefore );
+			report( off == 0, "%dx%d: a wipe across the switch: %d of %d discs more than two frames off ceil(2.4 L + 6.5) (worst %d frames; %d exact)",
+			        raster.width, raster.height, off, columns * rows, worstFrames, exact );
+		}
+
+		//Interval 2 s: the sign latches white on frame 0 and must hold it
+		//until two seconds have passed, whatever the clock switch does.
+		{
+			Session s;
+			resolumeClock( s );
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			plainSign( s, columns, rows );
+			s.set( "Update", static_cast< float >( kUpdateInterval ) );
+			s.set( "Interval", IntervalToParam( 2.0 ) );
+			s.setInput( flatCard( g, true ) );
+			s.frame();
+			s.setInput( flatCard( g, false ) );
+			int off = 0;
+			for( int f = 1; f < 100; ++f )
+			{
+				const Image img = s.frame();
+				if( f >= 30 && yellow( img ) != columns * rows )
+					++off;
+			}
+			report( off == 0, "%dx%d: Interval 2 s held its first latch through frames 30-99 (off it on %d)", raster.width, raster.height, off );
+		}
+
+		//Onset: steady audio from frame 0, primed; a small rise at frame 40
+		//(flux 64 (sqrt 0.53 - sqrt 0.5) = 1.3 against a floor decaying from
+		//5.7, so 2.5 x the floor is 7.2 there) must not fire.
+		{
+			Session s;
+			resolumeClock( s );
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			plainSign( s, columns, rows );
+			s.set( "Update", static_cast< float >( kUpdateOnset ) );
+			s.setAudio( 0.5f );
+			s.setInput( flatCard( g, true ) );
+			int fired = 0, moved = 0;
+			for( int f = 0; f < 100; ++f )
+			{
+				if( f == 40 )
+					s.setAudio( 0.53f );
+				const Image img = s.frame();
+				fired += s.plugin.OnsetFiredForTest() ? 1 : 0;
+				moved += yellow( img ) > 0 ? 1 : 0;
+			}
+			report( fired == 0 && moved == 0, "%dx%d: a small rise after the switch fired nothing (fired %d, a disc turned on %d frames)", raster.width, raster.height, fired, moved );
+		}
+	}
+}
+
+//---------------------------------------------------------------------------
+// --glstate: the host's GL state, left as the host had it.
+//
+// Before every call (InitGL and each ProcessOpenGL) the harness sets state a
+// host might keep at something other than the default: a texture on each of
+// units 0-7, unit 5 active, a program, a VAO and an array buffer bound, pack
+// and unpack alignment 8 and 2, a clear colour, a blend colour, additive
+// blending with its own equations, depth test, culling and a full-frame
+// scissor on. After the call every one must read back the same. The run
+// regrids to 63 columns on the way, so the means buffer and the angle
+// texture are reallocated inside ProcessOpenGL and the means' rows are 252
+// bytes, which a pack alignment of 8 pads; its picture is compared byte for
+// byte with the same run under default state: blending left on would blend
+// the clip into the copy, the means into their buffer and the board into the
+// frame.
+//---------------------------------------------------------------------------
+struct GLDirt
+{
+	GLuint textures[ 8 ] = {};
+	GLuint program = 0, vao = 0, buffer = 0;
+	int width = 0, height = 0;
+
+	bool make( int w, int h )
+	{
+		width  = w;
+		height = h;
+		glGenTextures( 8, textures );
+		for( GLuint tex : textures )
+		{
+			glBindTexture( GL_TEXTURE_2D, tex );
+			const unsigned char px[ 4 ] = { 9, 9, 9, 9 };
+			glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, px );
+		}
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		const char* vs = "#version 410 core\nvoid main(){ gl_Position = vec4( 0.0 ); }\n";
+		const char* fs = "#version 410 core\nout vec4 c;\nvoid main(){ c = vec4( 1.0 ); }\n";
+		const GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+		glShaderSource( v, 1, &vs, nullptr );
+		glShaderSource( f, 1, &fs, nullptr );
+		glCompileShader( v );
+		glCompileShader( f );
+		program = glCreateProgram();
+		glAttachShader( program, v );
+		glAttachShader( program, f );
+		glLinkProgram( program );
+		glDeleteShader( v );
+		glDeleteShader( f );
+		GLint linked = 0;
+		glGetProgramiv( program, GL_LINK_STATUS, &linked );
+		glGenVertexArrays( 1, &vao );
+		glGenBuffers( 1, &buffer );
+		return linked == GL_TRUE;
+	}
+
+	void release()
+	{
+		glDeleteTextures( 8, textures );
+		glDeleteProgram( program );
+		glDeleteVertexArrays( 1, &vao );
+		glDeleteBuffers( 1, &buffer );
+	}
+
+	void dirty() const
+	{
+		for( int u = 0; u < 8; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE5 );
+		glUseProgram( program );
+		glBindVertexArray( vao );
+		glBindBuffer( GL_ARRAY_BUFFER, buffer );
+		glPixelStorei( GL_PACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 2 );
+		glClearColor( 0.11f, 0.22f, 0.33f, 0.44f );
+		glBlendColor( 0.5f, 0.25f, 0.125f, 1.0f );
+		glEnable( GL_BLEND );
+		glBlendFuncSeparate( GL_ONE, GL_ONE, GL_ONE, GL_ONE );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_MAX );
+		glEnable( GL_DEPTH_TEST );
+		glEnable( GL_CULL_FACE );
+		glEnable( GL_SCISSOR_TEST );
+		glScissor( 0, 0, width, height );
+	}
+
+	/// Back to the default state, which is what the harness itself expects.
+	static void clean()
+	{
+		for( int u = 7; u >= 0; --u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glBlendColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glDisable( GL_BLEND );
+		glBlendFuncSeparate( GL_ONE, GL_ZERO, GL_ONE, GL_ZERO );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_FUNC_ADD );
+		glDisable( GL_DEPTH_TEST );
+		glDisable( GL_CULL_FACE );
+		glDisable( GL_SCISSOR_TEST );
+	}
+};
+
+/// Every piece of state HostGLState promises to give back, by name.
+std::vector< std::pair< std::string, double > > glSnapshot()
+{
+	std::vector< std::pair< std::string, double > > s;
+	auto ints = [ & ]( const char* name, GLenum e, int n ) {
+		GLint v[ 4 ] = {};
+		glGetIntegerv( e, v );
+		for( int i = 0; i < n; ++i )
+			s.emplace_back( std::string( name ) + ( n > 1 ? "[" + std::to_string( i ) + "]" : "" ), v[ i ] );
+	};
+	auto floats = [ & ]( const char* name, GLenum e ) {
+		GLfloat v[ 4 ] = {};
+		glGetFloatv( e, v );
+		for( int i = 0; i < 4; ++i )
+			s.emplace_back( std::string( name ) + "[" + std::to_string( i ) + "]", v[ i ] );
+	};
+	auto enabled = [ & ]( const char* name, GLenum e ) { s.emplace_back( name, glIsEnabled( e ) ? 1.0 : 0.0 ); };
+	ints( "viewport", GL_VIEWPORT, 4 );
+	floats( "clear colour", GL_COLOR_CLEAR_VALUE );
+	floats( "blend colour", GL_BLEND_COLOR );
+	enabled( "blend", GL_BLEND );
+	enabled( "depth test", GL_DEPTH_TEST );
+	enabled( "cull face", GL_CULL_FACE );
+	enabled( "scissor test", GL_SCISSOR_TEST );
+	ints( "blend src rgb", GL_BLEND_SRC_RGB, 1 );
+	ints( "blend dst rgb", GL_BLEND_DST_RGB, 1 );
+	ints( "blend src alpha", GL_BLEND_SRC_ALPHA, 1 );
+	ints( "blend dst alpha", GL_BLEND_DST_ALPHA, 1 );
+	ints( "blend equation rgb", GL_BLEND_EQUATION_RGB, 1 );
+	ints( "blend equation alpha", GL_BLEND_EQUATION_ALPHA, 1 );
+	ints( "program", GL_CURRENT_PROGRAM, 1 );
+	ints( "vertex array", GL_VERTEX_ARRAY_BINDING, 1 );
+	ints( "array buffer", GL_ARRAY_BUFFER_BINDING, 1 );
+	ints( "pack buffer", GL_PIXEL_PACK_BUFFER_BINDING, 1 );
+	ints( "unpack buffer", GL_PIXEL_UNPACK_BUFFER_BINDING, 1 );
+	ints( "draw framebuffer", GL_DRAW_FRAMEBUFFER_BINDING, 1 );
+	ints( "read framebuffer", GL_READ_FRAMEBUFFER_BINDING, 1 );
+	ints( "pack alignment", GL_PACK_ALIGNMENT, 1 );
+	ints( "unpack alignment", GL_UNPACK_ALIGNMENT, 1 );
+	GLint active = 0;
+	glGetIntegerv( GL_ACTIVE_TEXTURE, &active );
+	s.emplace_back( "active texture", active );
+	for( int u = 0; u < 8; ++u )
+	{
+		glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+		GLint bound = 0;
+		glGetIntegerv( GL_TEXTURE_BINDING_2D, &bound );
+		s.emplace_back( "texture on unit " + std::to_string( u ), bound );
+	}
+	glActiveTexture( static_cast< GLenum >( active ) );
+	return s;
+}
+
+void checkGLState( const Debug& debug )
+{
+	for( const Raster& r : kRasters )
+	{
+		const int frames  = 30;
+		const Image still = card( r.width, r.height );
+		auto cue          = [ & ]( Session& s, int f ) {
+            s.setInput( drifted( still, 3 * f ) );
+            if( f == 12 )
+                s.set( "Columns", 63.0f );
+            if( f == 20 )
+                s.set( "Dither", static_cast< float >( kDitherFloyd ) );
+		};
+
+		//The reference: default state throughout.
+		std::vector< Image > clean;
+		{
+			Session s;
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			for( int f = 0; f < frames; ++f )
+			{
+				cue( s, f );
+				clean.push_back( s.frame() );
+			}
+		}
+
+		GLDirt dirt;
+		if( !dirt.make( r.width, r.height ) )
+		{
+			report( false, "%dx%d: could not build the harness's own program", r.width, r.height );
+			return;
+		}
+		int changed = 0, calls = 0;
+		std::vector< std::string > which;///< every state found changed, once each
+		std::vector< std::pair< std::string, double > > expected;
+		auto before = [ & ]() {
+			dirt.dirty();
+			expected = glSnapshot();
+		};
+		auto after = [ & ]() {
+			const auto got = glSnapshot();
+			++calls;
+			for( size_t i = 0; i < got.size() && i < expected.size(); ++i )
+				if( got[ i ].second != expected[ i ].second )
+				{
+					++changed;
+					if( std::find( which.begin(), which.end(), got[ i ].first ) == which.end() )
+						which.push_back( got[ i ].first );
+				}
+			GLDirt::clean();
+		};
+
+		long differentBytes = 0;
+		{
+			Session s;
+			s.plugin.SetDebugForTest( debug );
+			s.resize( r.width, r.height );
+			glBindFramebuffer( GL_FRAMEBUFFER, s.fbo );
+			glViewport( 0, 0, r.width, r.height );
+			before();
+			if( !s.init() )
+				return;
+			after();
+			s.beforeDraw = before;
+			s.afterDraw  = after;
+			for( int f = 0; f < frames; ++f )
+			{
+				cue( s, f );
+				const Image img = s.frame();
+				for( size_t i = 0; i < img.px.size() && i < clean[ static_cast< size_t >( f ) ].px.size(); ++i )
+					if( img.px[ i ] != clean[ static_cast< size_t >( f ) ].px[ i ] )
+						++differentBytes;
+			}
+			s.beforeDraw = nullptr;
+			s.afterDraw  = nullptr;
+		}
+		dirt.release();
+		std::string names;
+		for( const std::string& n : which )
+			names += ( names.empty() ? "" : ", " ) + n;
+		report( changed == 0, "%dx%d: %d state(s) left changed over %d calls (%s)", r.width, r.height, changed, calls,
+		        names.empty() ? "none" : names.c_str() );
+		report( differentBytes == 0, "%dx%d: the picture under the host's state against default state: %ld bytes differ", r.width, r.height, differentBytes );
+	}
+}
+
+//---------------------------------------------------------------------------
+// --alpha: a keyed clip, premultiplied in and out.
+//
+// Resolume hands an FFGL effect its input premultiplied and reads its output
+// premultiplied. A disc's target is its cell's luma composited over black,
+// which for a premultiplied pixel is the luma of its colour as it stands.
+// Up to v0.2.0 the means pass multiplied that by alpha again, the rule for
+// straight alpha, so a white edge at half coverage read as a quarter.
+//
+// A 16 x 9 sign under a hard threshold at 0.5, column c of the clip white at
+// alpha (c + 0.5) / 16, premultiplied (RGB = alpha): a disc must turn
+// exactly where alpha >= 0.5, columns 8 to 15. Read twice-multiplied, it
+// turned where alpha^2 >= 0.5, columns 11 to 15, and columns 8 to 10 stayed
+// black (27 discs). The output must stay premultiplied (no colour channel
+// above its alpha, which is what Resolume's compositor assumes), at Mix 1
+// and at Mix 0.5, and the surround a square sign leaves on a 16:9 frame must
+// be exactly transparent over a transparent clip. Inside the sign the board
+// is opaque by design, a physical sign has no holes (AGENTS.md), so the
+// sign's own face is the one place colour goes over a transparent pixel.
+//---------------------------------------------------------------------------
+Image alphaCard( const Grid& g, const std::function< double( int, int ) >& alpha )
+{
+	Image img;
+	img.width  = g.width;
+	img.height = g.height;
+	img.px.assign( static_cast< size_t >( g.width ) * g.height * 4, 0 );
+	for( int r = 0; r < g.rows; ++r )
+		for( int c = 0; c < g.columns; ++c )
+		{
+			const unsigned char v = static_cast< unsigned char >( std::lround( 255.0 * alpha( c, r ) ) );
+			for( int y = std::max( g.y0( r ), 0 ); y < std::min( g.y1( r ), g.height ); ++y )
+				for( int x = std::max( g.x0( c ), 0 ); x < std::min( g.x1( c ), g.width ); ++x )
+				{
+					unsigned char* p = &img.px[ ( static_cast< size_t >( y ) * g.width + x ) * 4 ];
+					p[ 0 ] = p[ 1 ] = p[ 2 ] = p[ 3 ] = v;
+				}
+		}
+	return img;
+}
+
+void checkAlpha( const Debug& debug )
+{
+	for( const Raster& raster : kRasters )
+	{
+		constexpr int columns = 16, rows = 9;
+		const Grid g { raster.width, raster.height, columns, rows };
+		auto alphaOf = []( int c ) { return ( c + 0.5 ) / 16.0; };
+		{
+			Session s;
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			plainSign( s, columns, rows );
+			s.setInput( alphaCard( g, [ & ]( int c, int ) { return alphaOf( c ); } ) );
+			s.press();
+			const Image img = s.frames( 20 );
+			int wrong = 0, lit = 0;
+			for( int r = 0; r < rows; ++r )
+				for( int c = 0; c < columns; ++c )
+				{
+					const bool want = alphaOf( c ) >= 0.5;
+					const bool got  = sideAt( img, g, c, r );
+					wrong += got != want ? 1 : 0;
+					lit += got ? 1 : 0;
+				}
+			report( wrong == 0, "%dx%d: white at alpha (c + 0.5) / 16, premultiplied, threshold 0.5: %d of %d discs on the wrong side (%d lit, want %d)",
+			        raster.width, raster.height, wrong, columns * rows, lit, 8 * rows );
+		}
+
+		//A square sign leaves a surround on 16:9; over a keyed clip, at Mix 1
+		//and at Mix 0.5.
+		for( const float mix : { 1.0f, 0.5f } )
+		{
+			constexpr int side = 9;
+			const Grid square { raster.width, raster.height, side, side };
+			Session s;
+			s.plugin.SetDebugForTest( debug );
+			if( !s.init() )
+				return;
+			plainSign( s, side, side );
+			s.set( "Mix", mix );
+			s.set( "Update", static_cast< float >( kUpdateContinuous ) );
+			s.setInput( alphaCard( square, [ & ]( int c, int r ) { return ( ( c + r ) % 3 ) * 0.5; } ) );
+			const Image img = s.frames( 20 );
+			long invalid = 0, surroundLit = 0;
+			const int x0 = static_cast< int >( std::ceil( square.originX() - 0.5 ) );
+			const int x1 = static_cast< int >( std::ceil( square.originX() + side * square.pitch() - 0.5 ) );
+			for( int y = 0; y < img.height; ++y )
+				for( int x = 0; x < img.width; ++x )
+				{
+					const unsigned char a = img.at( x, y, 3 );
+					for( int k = 0; k < 3; ++k )
+						invalid += img.at( x, y, k ) > a ? 1 : 0;
+					//The cards' surround is transparent: x outside the sign.
+					if( ( x < x0 - 1 || x > x1 ) && ( img.at( x, y, 0 ) | img.at( x, y, 1 ) | img.at( x, y, 2 ) | a ) != 0 )
+						++surroundLit;
+				}
+			report( invalid == 0 && surroundLit == 0, "%dx%d, Mix %.1f: %ld colour channels above their alpha; %ld surround pixels not transparent",
+			        raster.width, raster.height, mix, invalid, surroundLit );
+		}
+	}
+}
+
+//---------------------------------------------------------------------------
+// --construct: the constructor touches nothing and takes microseconds.
+//
+// Arena 7.29 deinitialises a plugin on another thread while instantiating
+// the next, and deletes the SDK's prototype mid-instantiateGL behind a slow
+// constructor. Up to v0.2.0 the constructor's diag::init ran
+// `mkdir -p '<folder>'` through std::system and wrote the build line:
+// milliseconds, and a quote anywhere in the path ended the shell's quoting,
+// so no folder and no log. Its own process, so the construction timed is
+// the first. The log folder goes where FLIPDOT_LOG_DIR says: a plain one
+// during the constructor, which must not be made, then one with quotes in
+// it, which the first log line (InitGL's) must make.
+//---------------------------------------------------------------------------
+bool isDirectory( const std::string& path )
+{
+	struct stat st {};
+	return ::stat( path.c_str(), &st ) == 0 && S_ISDIR( st.st_mode );
+}
+
+int runConstruct()
+{
+	std::printf( "--construct\n" );
+	const char* tmp  = std::getenv( "TMPDIR" );
+	std::string base = std::string( tmp && *tmp ? tmp : "/tmp/" );
+	if( base.back() != '/' )
+		base += '/';
+	base += "fdtest-construct-XXXXXX";
+	std::vector< char > name( base.begin(), base.end() );
+	name.push_back( '\0' );
+	if( ::mkdtemp( name.data() ) == nullptr )
+	{
+		std::printf( "  FAIL  could not make a scratch folder\n" );
+		return 1;
+	}
+	const std::string root   = name.data();
+	const std::string plain  = root + "/plain/logs";
+	const std::string quoted = root + "/Allan's \"show\" Mac/logs";
+
+	::setenv( "FLIPDOT_LOG_DIR", plain.c_str(), 1 );
+	const auto start           = std::chrono::steady_clock::now();
+	FlipdotPlugin* plugin      = new FlipdotPlugin;
+	const double ms            = std::chrono::duration< double >( std::chrono::steady_clock::now() - start ).count() * 1000.0;
+	const bool madeInConstruct = isDirectory( plain );
+	report( ms < 1.0, "the first constructor took %.3f ms (under 1)", ms );
+	report( !madeInConstruct, "the constructor touched no disk (the log folder %s)", madeInConstruct ? "was made" : "was not made" );
+
+	::setenv( "FLIPDOT_LOG_DIR", quoted.c_str(), 1 );
+	bool logged = false;
+	if( openGL() )
+	{
+		FFGLViewportStruct vp = {};
+		vp.width = vp.height = 16;
+		if( plugin->InitGL( &vp ) == FF_SUCCESS )
+		{
+			char day[ 32 ];
+			const std::time_t now = std::time( nullptr );
+			std::tm local {};
+			localtime_r( &now, &local );
+			std::strftime( day, sizeof( day ), "%Y-%m-%d", &local );
+			std::ifstream in( quoted + "/flipdot." + day + ".log" );
+			std::stringstream text;
+			text << in.rdbuf();
+			logged = text.str().find( "plugin loaded build=" ) != std::string::npos;
+			plugin->DeInitGL();
+		}
+	}
+	report( isDirectory( quoted ) && logged, "the first log line made a folder with quotes in its path, and wrote the build line there" );
+	delete plugin;
+	std::system( ( "rm -rf '" + root + "'" ).c_str() );
+	const bool ok = gFailures == 0;
+	std::printf( "  %s\n", ok ? "all ok" : "FAILURES" );
+	return ok ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 // --negative: every check against a model with one thing broken, and it has
 // to notice.
 //---------------------------------------------------------------------------
@@ -1276,6 +2027,12 @@ int runNegative()
 	unprimed.noPrime = true;
 	Debug floatClock;
 	floatClock.floatClock = true;
+	Debug everyDraw;
+	everyDraw.noRepeatGuard = true;
+	Debug across;
+	across.stepAcross = true;
+	Debug unguarded;
+	unguarded.noStateGuard = true;
 
 	const Case cases[] = {
 		{ "--wipe with the whole sign pulsed at once (no scan)", noScan, checkWipe },
@@ -1290,6 +2047,9 @@ int runNegative()
 		{ "--resize with the sign cleared on a picture resize", clear, checkResize },
 		{ "--resize with the sign cleared on a regrid", regrid, checkResize },
 		{ "--prime with the detector unprimed", unprimed, checkPrime },
+		{ "--repeats with every draw advancing", everyDraw, checkRepeats },
+		{ "--hostclock with the clock stepping across at the switch", across, checkHostClock },
+		{ "--glstate with no HostGLState", unguarded, checkGLState },
 	};
 
 	int missed = 0;
@@ -1448,6 +2208,51 @@ int runBench()
 		s.input = first;
 		glDeleteTextures( 1, &second );
 	}
+
+	//Two habits of a real host, at 1080p on the same sign: three draws of
+	//every instant (preview, output, a thumbnail), and a disc control moving
+	//every frame (a drag, or automation): Stuck and Late reseed their sets.
+	std::printf( "\n1920x1080, the same sign, the card drifting 3 px a frame:\n" );
+	auto timed = [ & ]( const char* label, int repeat, const char* moving ) {
+		Session s;
+		s.repeat = repeat;
+		if( !s.init() )
+			return;
+		s.set( "Columns", static_cast< float >( kColumnsMax ) );
+		s.set( "Rows", static_cast< float >( kRowsMax ) );
+		const Image still = card( 1920, 1080 );
+		std::vector< GLuint > inputs;
+		for( int f = 0; f < 80; ++f )
+		{
+			s.input = 0;
+			s.width = 0;
+			s.setInput( drifted( still, 3 * f ) );
+			inputs.push_back( s.input );
+		}
+		auto run = [ & ]( int from, int n ) {
+			for( int f = from; f < from + n; ++f )
+			{
+				s.input = inputs[ static_cast< size_t >( f ) ];
+				if( moving )
+					s.set( moving, 0.2f + 0.6f * static_cast< float >( f % 60 ) / 60.0f );
+				s.frame();
+			}
+		};
+		run( 0, 20 );
+		glFinish();
+		const auto start = std::chrono::steady_clock::now();
+		run( 20, 60 );
+		glFinish();
+		const double ms = std::chrono::duration< double >( std::chrono::steady_clock::now() - start ).count() * 1000.0 / 60.0;
+		std::printf( "  %-36s %7.3f ms an instant\n", label, ms );
+		s.input = inputs.front();
+		for( size_t i = 1; i < inputs.size(); ++i )
+			glDeleteTextures( 1, &inputs[ i ] );
+	};
+	timed( "one draw an instant", 1, nullptr );
+	timed( "three draws an instant", 3, nullptr );
+	timed( "Stuck moving every frame", 1, "Stuck" );
+	timed( "Late moving every frame", 1, "Late" );
 	return 0;
 }
 
@@ -1529,6 +2334,7 @@ struct RunOptions
 	double fps  = 60.0;
 	float audio = 0.0f;
 	float drift = 0.0f;///< pixels the test card moves left per frame, so a still run has a moving picture
+	int repeat  = 1;   ///< draws of every frame at the same host time, as Resolume draws an instant
 	std::string scriptPath, outPath;
 	std::vector< std::pair< std::string, std::string > > sets;
 };
@@ -1624,28 +2430,18 @@ int runOut( const RunOptions& o )
 		std::fprintf( stderr, "fdtest: %s\n", error.c_str() );
 		return 2;
 	}
-	s.fps = o.fps;
+	s.fps    = o.fps;
+	s.repeat = o.repeat;
 	s.setAudio( o.audio );
 	const Image still = card( o.width, o.height );
 	s.setInput( still );
 	Image img;
 	for( int f = 0; f < std::max( 1, o.frames ); ++f )
 	{
+		//The card, wrapped round by drift * f pixels: a moving picture for the
+		//controls that only mean anything while the picture moves.
 		if( o.drift != 0.0f )
-		{
-			//The card, wrapped round by drift * f pixels: a moving picture for
-			//the controls that only mean anything while the picture moves.
-			Image moved     = still;
-			const int shift = static_cast< int >( std::lround( o.drift * f ) ) % o.width;
-			for( int y = 0; y < o.height; ++y )
-				for( int x = 0; x < o.width; ++x )
-				{
-					const int from = ( ( x + shift ) % o.width + o.width ) % o.width;
-					std::memcpy( &moved.px[ ( static_cast< size_t >( y ) * o.width + x ) * 4 ],
-					             &still.px[ ( static_cast< size_t >( y ) * o.width + from ) * 4 ], 4 );
-				}
-			s.setInput( moved );
-		}
+			s.setInput( drifted( still, static_cast< int >( std::lround( o.drift * f ) ) ) );
 		cues.apply( s, f );
 		img = s.frame();
 	}
@@ -1680,7 +2476,8 @@ int runPipe( const RunOptions& o )
 		std::fprintf( stderr, "fdtest: %s\n", error.c_str() );
 		return 2;
 	}
-	s.fps = o.fps;
+	s.fps    = o.fps;
+	s.repeat = o.repeat;
 	s.setAudio( o.audio );
 	s.resize( o.width, o.height );
 
@@ -1691,8 +2488,11 @@ int runPipe( const RunOptions& o )
 	in.px.resize( bytes );
 	int status   = 0;
 	bool noInput = false;
+	Image still;
 	for( int f = 0; o.frames <= 0 || f < o.frames; ++f )
 	{
+		if( noInput && o.drift != 0.0f )
+			s.setInput( drifted( still, static_cast< int >( std::lround( o.drift * f ) ) ) );
 		if( !noInput )
 		{
 			size_t filled = 0;
@@ -1707,10 +2507,11 @@ int runPipe( const RunOptions& o )
 				s.setInput( in );
 			else if( f == 0 && filled == 0 && o.frames > 0 )
 			{
-				//No input at all: film the test card for --frames, so a pipe can
-				//be tested without a source.
+				//No input at all: film the test card for --frames (moving with
+				//--drift), so a pipe can be tested without a source.
 				noInput = true;
-				s.setInput( card( o.width, o.height ) );
+				still   = card( o.width, o.height );
+				s.setInput( still );
 			}
 			else
 				break;//the source ran out, whole frames only
@@ -1744,12 +2545,16 @@ void usage()
 		"  --size WxH        (default 640x360)   --frames N (default 120)   --fps N (default 60)\n"
 		"  --set \"Name=V\"    set a parameter by its display name (options by index)\n"
 		"  --audio LEVEL     write LEVEL into every spectrum bin\n"
-		"  --drift PX        move the test card PX pixels a frame (for --out)\n"
+		"  --drift PX        move the test card PX pixels a frame (for --out, and --pipe with no input)\n"
 		"  --script PATH     cues: 'frame Parameter Name value' ('Spectrum' fills every bin, stepping)\n"
 		"  --list | --names\n"
 		"  --wipe | --changes | --bistable | --stuck | --rotation | --resize | --prime\n"
 		"                    the checks, at 640x360 and 320x180 (FDTEST_RENDERER=software for the software renderer)\n"
-		"  --all             every check\n"
+		"  --repeats | --hostclock | --glstate | --alpha\n"
+		"                    the host's habits: repeat draws, its clock, its GL state, a keyed clip\n"
+		"  --construct       the constructor's cost and its disk (its own process: run it alone)\n"
+		"  --repeat N        (with --out / --pipe) draw every frame N times at the same host time\n"
+		"  --all             every check but --construct\n"
 		"  --negative        every check against its broken model; each must fail\n"
 		"  --bench           720p, 1080p and 4K at the largest sign\n"
 		"  --pipe            raw RGBA frames on stdin, raw RGBA frames on stdout\n" );
@@ -1775,7 +2580,8 @@ int main( int argc, char** argv )
 	const std::map< std::string, void ( * )( const Debug& ) > checks = {
 		{ "--wipe", checkWipe },         { "--changes", checkChanges }, { "--bistable", checkBistable },
 		{ "--stuck", checkStuck },       { "--rotation", checkRotation }, { "--resize", checkResize },
-		{ "--prime", checkPrime },
+		{ "--prime", checkPrime },       { "--repeats", checkRepeats }, { "--hostclock", checkHostClock },
+		{ "--glstate", checkGLState },   { "--alpha", checkAlpha },
 	};
 
 	for( int a = 1; a < argc; ++a )
@@ -1802,6 +2608,8 @@ int main( int argc, char** argv )
 			return runList();
 		if( arg == "--names" )
 			return runNames();
+		if( arg == "--construct" )
+			return runConstruct();
 		if( arg == "--bench" )
 			return runBench();
 		if( arg == "--pipe" )
@@ -1824,6 +2632,8 @@ int main( int argc, char** argv )
 			o.frames = std::atoi( next() );
 		else if( arg == "--fps" )
 			o.fps = std::atof( next() );
+		else if( arg == "--repeat" )
+			o.repeat = std::max( 1, std::atoi( next() ) );
 		else if( arg == "--audio" )
 			o.audio = static_cast< float >( std::atof( next() ) );
 		else if( arg == "--drift" )

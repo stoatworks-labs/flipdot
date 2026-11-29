@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Flipdot
-    VERSION 0.2.0
+    VERSION 0.2.1
     LANGUAGES CXX
 )
 
@@ -87,14 +87,24 @@ add_library(flipdot_core OBJECT
     source/PassBuffer.cpp
     source/Shaders.h
     source/Shaders.cpp
+    source/GLState.h
     source/Flipdot.h
     source/Flipdot.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(flipdot_core PUBLIC source)
 target_link_libraries(flipdot_core PUBLIC ffgl::sdk)
 target_compile_definitions(flipdot_core PUBLIC FLIPDOT_VERSION="${PROJECT_VERSION}")
 set_target_properties(flipdot_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# FD01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(flipdot_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" FD01)
 
 find_package(Threads REQUIRED)
 target_link_libraries(flipdot_core PUBLIC Threads::Threads)

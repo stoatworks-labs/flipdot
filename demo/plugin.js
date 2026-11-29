@@ -115,8 +115,11 @@ void main()
 			sum += textureLod( Picture, discUV( disc, vec2( -0.375 + 0.25 * float( i ), -0.375 + 0.25 * float( j ) ) ), PictureLod );
 	vec4 m = sum / 16.0;
 
-	//Where the clip is transparent the sign sees black.
-	float luma = dot( m.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * m.a;
+	//The clip arrives premultiplied (an FFGL effect's input), so its colour
+	//is already the colour over black: where it is transparent the sign sees
+	//black, and a half-covered edge half its luma. Multiplying by alpha
+	//again, the rule for straight alpha, read that edge as a quarter.
+	float luma = dot( m.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
 	fragColor = vec4( luma, 0.0, 0.0, 1.0 );
 }
 `;
@@ -498,9 +501,10 @@ const demo = mountDemo({
   params: ON_PAGE.map(control),
 
   // A moving picture is what the driver chases; the cards show the dither and
-  // the regrid. The kit's alpha clip is left out: it is premultiplied, and
-  // whether Resolume hands the plugin straight or premultiplied alpha is an
-  // open question in the plugin's own notes.
+  // the regrid. The kit's alpha clip is left out. It is premultiplied, which
+  // is what Resolume hands an effect and what the means pass now reads, but
+  // on a sign the transparent parts are only black discs, and nobody has
+  // looked at it on this page.
   sources: ['scene', 'spot', 'ramp', 'grid', 'bars', 'detail'],
 
   // The plugin ships no factory presets. These are the page's own, expressed
@@ -517,9 +521,9 @@ const demo = mountDemo({
   },
 
   differences: [
-    'The CPU half of this plugin is a PORT, not the plugin’s own code. Flipdot keeps the sign on the CPU in double — every disc’s side, motion and age, the stuck and late sets, and the driver’s pass (Sign.cpp) with the disc’s stated swing and rebound (Disc.cpp) — dithers the read-back of the means to one bit a disc (Dither.cpp), converts every control (Controls.cpp), runs an onset detector (Onset.cpp), and sequences each frame in ProcessOpenGL. All of that is ported to JavaScript doubles in sign.js. The repository’s demo/tools/check_port.sh builds the plugin’s own C++ from those files and from text cut out of Flipdot.cpp, and on its cases (799 frames of ProcessOpenGL, the control laws, the profile, the geometry and all 20 declarations) the port agrees with it exactly, float for float. That is evidence about the port on those cases, not a proof, and it was run under Node: your browser’s own Math.pow, Math.cos and Math.sin are its own, and one that rounds differently in the last place could put a disc a float away.',
+    'The CPU half of this plugin is a PORT, not the plugin’s own code. Flipdot keeps the sign on the CPU in double — every disc’s side, motion and age, the stuck and late sets, and the driver’s pass (Sign.cpp) with the disc’s stated swing and rebound (Disc.cpp) — dithers the read-back of the means to one bit a disc (Dither.cpp), converts every control (Controls.cpp), runs an onset detector (Onset.cpp), and sequences each frame in ProcessOpenGL. All of that is ported to JavaScript doubles in sign.js. The repository’s demo/tools/check_port.sh builds the plugin’s own C++ from those files and from text cut out of Flipdot.cpp, and on its cases (1,095 frames of ProcessOpenGL, the control laws, the profile, the geometry and all 21 declarations) the port agrees with it exactly, float for float. That is evidence about the port on those cases, not a proof, and it was run under Node: your browser’s own Math.pow, Math.cos and Math.sin are its own, and one that rounds differently in the last place could put a disc a float away.',
     'The GPU half is not a port. The four programs — vertex, copy, means and board — are the plugin’s own GLSL, copied by demo/tools/splice_shaders.py, and demo/tools/check_shaders.py fails the repository’s verify script if a character of any of them drifts.',
-    'The read-back is the plugin’s: one R32F texel per disc, its cell’s mean luma × alpha from sixteen taps at a whole mip level, brought back to the CPU every frame in Continuous and only on an update otherwise. The plugin reads GL_RED / GL_FLOAT; WebGL2 guarantees only RGBA / FLOAT from a float target, so this page reads four channels and keeps red. The browser’s driver generates the mip chain and its bilinear weights are its own, so a disc’s mean on a real picture can sit a level or two from Resolume’s and flip a disc on a threshold. This page needs EXT_color_buffer_float for the R32F target and says so rather than falling back to 8 bits.',
+    'The read-back is the plugin’s: one R32F texel per disc, its cell’s mean luma (of the clip as it arrives, premultiplied, so a transparent pixel reads as black and a half-covered one at half its luma) from sixteen taps at a whole mip level, brought back to the CPU every frame in Continuous and only on an update otherwise. The plugin reads GL_RED / GL_FLOAT; WebGL2 guarantees only RGBA / FLOAT from a float target, so this page reads four channels and keeps red. The browser’s driver generates the mip chain and its bilinear weights are its own, so a disc’s mean on a real picture can sit a level or two from Resolume’s and flip a disc on a threshold. This page needs EXT_color_buffer_float for the R32F target and says so rather than falling back to 8 bits.',
     'Nothing here is a performance claim. The read-back is a GPU sync stall, in the plugin as on this page; how long it takes inside Resolume has not been measured, and this page measures nothing.',
     'No audio reaches a browser page. The plugin’s Audio FFT buffer (64 bins from Resolume) is absent rather than present and dead; the ported onset detector is handed silence every frame, which it reads exactly as the plugin reads an unrouted input. Onset mode therefore never fires here — the sign holds whatever it shows until Update Now — and nothing on the page fakes an onset.',
     'Update Now is FF_TYPE_EVENT in the plugin. The kit has no event control, so it is a button: one press, which the port counts as the plugin does.',

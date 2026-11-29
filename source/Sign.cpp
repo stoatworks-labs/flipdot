@@ -84,10 +84,24 @@ void Sign::Configure( int columns, int rows, double stuck, double late )
 		mDiscs   = std::move( discs );
 		mLatched = std::move( latched );
 		mAngles.assign( n, 0.0f );
-		mStuck = -1.0;//reseed
+		mStuckOrder = seededOrder( kStuckSalt );
+		mLateOrder  = seededOrder( kLateSalt );
+		mStuck      = -1.0;//reseed
 	}
 	if( stuck != mStuck || late != mLate )
 		seed( stuck, late );
+}
+
+std::vector< uint32_t > Sign::seededOrder( uint32_t salt ) const
+{
+	const size_t n = static_cast< size_t >( mColumns ) * static_cast< size_t >( mRows );
+	std::vector< uint32_t > order( n );
+	std::iota( order.begin(), order.end(), 0u );
+	std::vector< uint32_t > key( n );
+	for( size_t i = 0; i < n; ++i )
+		key[ i ] = discHash( static_cast< int >( i % mColumns ), static_cast< int >( i / mColumns ), salt );
+	std::sort( order.begin(), order.end(), [ & ]( uint32_t a, uint32_t b ) { return key[ a ] != key[ b ] ? key[ a ] < key[ b ] : a < b; } );
+	return order;
 }
 
 void Sign::seed( double stuck, double late )
@@ -97,26 +111,28 @@ void Sign::seed( double stuck, double late )
 
 	// A seeded order of every disc, and the first round( f x N ) of it. The
 	// count is then exactly the stated fraction of the sign, and raising the
-	// fraction only ever adds discs.
-	auto firstOf = [ & ]( uint32_t salt, double fraction ) {
-		std::vector< uint32_t > order( n );
-		std::iota( order.begin(), order.end(), 0u );
-		std::vector< uint32_t > key( n );
-		for( size_t i = 0; i < n; ++i )
-			key[ i ] = discHash( static_cast< int >( i % mColumns ), static_cast< int >( i / mColumns ), salt );
-		std::sort( order.begin(), order.end(), [ & ]( uint32_t a, uint32_t b ) { return key[ a ] != key[ b ] ? key[ a ] < key[ b ] : a < b; } );
+	// fraction only ever adds discs. The orders depend on the grid alone, so
+	// they are sorted on a regrid (Configure), not on every Stuck or Late
+	// change: a slider dragged or automated on a 192 x 108 sign re-sorted
+	// 20,736 discs twice a frame, 1.8 ms of the GL thread.
+	auto countOf = [ & ]( double fraction ) {
 		const size_t count = static_cast< size_t >( std::llround( std::min( std::max( fraction, 0.0 ), 1.0 ) * static_cast< double >( n ) ) );
-		order.resize( std::min( count, n ) );
-		return order;
+		return std::min( count, n );
 	};
 
-	for( uint32_t i : firstOf( kStuckSalt, stuck ) )
+	const size_t stuckCount = std::min( countOf( stuck ), mStuckOrder.size() );
+	for( size_t k = 0; k < stuckCount; ++k )
 	{
+		const uint32_t i      = mStuckOrder[ k ];
 		traits[ i ].stuck     = true;
 		traits[ i ].stuckSide = static_cast< uint8_t >( discHash( static_cast< int >( i % mColumns ), static_cast< int >( i / mColumns ), kSideSalt ) >> 31u );
 	}
-	for( uint32_t i : firstOf( kLateSalt, late ) )
+	const size_t lateCount = std::min( countOf( late ), mLateOrder.size() );
+	for( size_t k = 0; k < lateCount; ++k )
+	{
+		const uint32_t i = mLateOrder[ k ];
 		traits[ i ].weak = 1.5 + 1.5 * hash01( discHash( static_cast< int >( i % mColumns ), static_cast< int >( i / mColumns ), kWeakSalt ) );
+	}
 
 	// A disc freed from being stuck is where it was jammed, at rest. The
 	// driver's memory is left alone: it never knew.

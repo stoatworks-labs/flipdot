@@ -9,7 +9,7 @@
 // ProcessOpenGL, SetFloatParameter and SetTime. Nothing in those is retyped.
 //
 // What IS written here: stand-ins for FFGL, GL and ffglex (demo/tools/stub/
-// FFGLSDK.h, which source/Controls.h includes) and PassBuffer and diag, so
+// FFGLSDK.h, which source/Controls.h includes) and PassBuffer, HostGLState and diag, so
 // that the constructor and ProcessOpenGL run with no context; and the harness
 // below. glReadPixels hands the means pass the floats the script names (the
 // means pass is the GPU's and is not in this check); the cos/sin upload and
@@ -77,6 +77,27 @@ struct PassBuffer
 	void GenerateMipmaps() {}
 	void Destroy() {}
 };
+
+/// The host's GL state, saved and given back (source/GLState.h): there is no
+/// GL here to save.
+struct HostGLState
+{
+	explicit HostGLState( bool ) {}
+};
+} // namespace flipdot
+
+/// The Arena preset installer (source/ArenaPresets.h) writes the bundled
+/// presets into Resolume's preset folder: there is no Resolume here, and the
+/// constructor's call to it, cut from Flipdot.cpp, does nothing.
+namespace stoatworks::arena_presets
+{
+using LogFn = void ( * )( const std::string& message );
+inline void installBundled( LogFn ) {}
+} // namespace stoatworks::arena_presets
+
+namespace flipdot
+{
+inline void presetLog( const std::string& ) {}
 } // namespace flipdot
 
 using namespace ffglex;

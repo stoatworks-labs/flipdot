@@ -58,6 +58,9 @@ public:
 		bool clearOnResize = false;///< the photofinish bug: the sign wiped on a picture resize
 		bool noPrime       = false;///< the onset detector unprimed on frame one
 		bool floatClock    = false;///< the frame delta taken between two floats of the host's clock
+		bool noRepeatGuard = false;///< every draw advances, as up to v0.2.0: a repeat draw steps the onset detector again
+		bool stepAcross    = false;///< the clock steps across from the real clock to the host's (Clock.h)
+		bool noStateGuard  = false;///< no HostGLState: the host's GL state is left as the passes leave it
 	};
 	void SetDebugForTest( const Debug& debug );
 
@@ -70,6 +73,12 @@ public:
 	void ForceMillisecondsClock()
 	{
 		mClock.ForceMilliseconds();
+	}
+
+	/// The plugin's clock, for `--hostclock` (its unit and reading).
+	const Clock& ClockForTest() const
+	{
+		return mClock;
 	}
 
 	/// Whether the onset detector fired on the last frame, for `--prime`.
@@ -110,6 +119,19 @@ private:
 	bool mHostTimeSeen  = false;
 	double mLastSeconds = -1.0;
 	bool mFirstFrame    = true;
+
+	/// The repeat guard. Resolume draws each instant two or more times
+	/// (preview, output, thumbnails) with SetTime repeating the same time; a
+	/// draw whose host time moved by less than kRepeatSeconds (and not
+	/// backwards) is a repeat while there have been no more than kMaxRepeats
+	/// in a row. A repeat draws the sign as it stands and steps nothing: not
+	/// the clock, the onset detector, the update decision, the means, the
+	/// driver or the discs. More than kMaxRepeats in a row is a stopped
+	/// clock, and every call counts again.
+	static constexpr double kRepeatSeconds = 0.0005;
+	static constexpr int kMaxRepeats       = 8;
+	double mAdvancedHostTime               = -1.0;///< the host time of the last draw that advanced, raw
+	int mRepeatRun                         = 0;
 
 	Onset mOnset;
 	bool mOnsetFired = false;

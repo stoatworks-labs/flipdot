@@ -1,8 +1,11 @@
 #include "Flipdot.h"
 
+#include "ArenaPresets.h"
+
 #include "Diag.h"
 #include "Disc.h"
 #include "Dither.h"
+#include "GLState.h"
 #include "Shaders.h"
 
 //FFGLSDK.h includes every other scoped binding and omits this one (SDK
@@ -68,6 +71,18 @@ Geometry geometryFor( int pictureWidth, int pictureHeight, int columns, int rows
 	g.originX          = 0.5f * ( static_cast< float >( pictureWidth ) - g.width );
 	g.originY          = 0.5f * ( static_cast< float >( pictureHeight ) - g.height );
 	return g;
+}
+} // namespace
+
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	flipdot::diag::init();
+	flipdot::diag::info( message );
 }
 } // namespace
 
@@ -174,19 +189,28 @@ FlipdotPlugin::FlipdotPlugin()
 
 	FFGLLog::LogToHost( "Created Flipdot effect" );
 	diag::init();
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
 void FlipdotPlugin::SetDebugForTest( const Debug& debug )
 {
-	mDebug               = debug;
-	mSign.debug          = debug.sign;
-	mOnset.debug.noPrime = debug.noPrime;
+	mDebug                 = debug;
+	mSign.debug            = debug.sign;
+	mOnset.debug.noPrime   = debug.noPrime;
+	mClock.debugStepAcross = debug.stepAcross;
 }
 
 //---------------------------------------------------------------------------
 FFResult FlipdotPlugin::InitGL( const FFGLViewportStruct* vp )
 {
+	//The shader compiles and the quad reset what they touch to 0; the host
+	//gets its own state back.
+	HostGLState hostState( !mDebug.noStateGuard );
+
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR )
 	            + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -226,8 +250,10 @@ FFResult FlipdotPlugin::InitGL( const FFGLViewportStruct* vp )
 	mFirstFrame  = true;
 	mLastSeconds = -1.0;
 	mOnset.Reset();
-	mNextTick       = -1.0;
-	mLastUpdateMode = -1;
+	mNextTick         = -1.0;
+	mLastUpdateMode   = -1;
+	mAdvancedHostTime = -1.0;
+	mRepeatRun        = 0;
 
 	diag::info( "initialised" );
 	return CFFGLPlugin::InitGL( vp );
@@ -325,32 +351,59 @@ FFResult FlipdotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const int pictureWidth  = static_cast< int >( picture.Width );
 	const int pictureHeight = static_cast< int >( picture.Height );
 
+	//Everything of the host's that the passes change, put back on every way
+	//out; blending, depth, culling and scissor off while we draw, no pixel
+	//buffer bound, and the read-back's pack alignment ours.
+	HostGLState hostState( !mDebug.noStateGuard );
+
 	//The host's viewport, read before anything of ours changes it.
 	//ScopedFBOBinding restores the framebuffer binding and only that.
 	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
 	glGetIntegerv( GL_VIEWPORT, hostViewport );
 
 	//---------------------------------------------------------------------
+	// A repeat draw of the same instant (Flipdot.h, kRepeatSeconds) draws
+	// the sign as it stands and steps nothing. In host units until the unit
+	// is decided: a repeat restates the time exactly, and a real frame moves
+	// it by far more than kRepeatSeconds in either unit.
+	//---------------------------------------------------------------------
+	bool repeat = false;
+	if( !mDebug.noRepeatGuard && !mFirstFrame && mHostTimeSeen && mAdvancedHostTime >= 0.0 )
+	{
+		const double unit  = mClock.Scale() != 0.0 ? mClock.Scale() : 1.0;
+		const double moved = ( mHostTime - mAdvancedHostTime ) * unit;
+		repeat             = moved >= 0.0 && moved < kRepeatSeconds && ++mRepeatRun <= kMaxRepeats;
+	}
+	if( !repeat )
+	{
+		mRepeatRun        = 0;
+		mAdvancedHostTime = mHostTimeSeen ? mHostTime : -1.0;
+	}
+
+	//---------------------------------------------------------------------
 	// Time, in seconds whatever the host sends. Only the frame's delta goes
 	// anywhere: the driver and the discs keep every time relative to now,
 	// in double, so Resolume's ~499 million ms clock never reaches a float.
 	//---------------------------------------------------------------------
-	mClock.Tick( mHostTime, mHostTimeSeen );
-	diag::stateChanged( "clock", std::string( "host clock unit: " ) + mClock.Unit() );
-	const double now = mClock.Seconds();
-	double dt        = 0.0;
-	if( mLastSeconds >= 0.0 )
+	double dt = 0.0;
+	if( repeat )
+		mFireThisFrame = false;
+	else
 	{
-		const double delta = mDebug.floatClock ? static_cast< double >( static_cast< float >( now ) - static_cast< float >( mLastSeconds ) )
-		                                       : now - mLastSeconds;
-		dt = std::min( std::max( delta, 0.0 ), kMaxFrameDelta );
-	}
-	mLastSeconds = now;
+		mClock.Tick( mHostTime, mHostTimeSeen );
+		diag::stateChanged( "clock", std::string( "host clock unit: " ) + mClock.Unit() );
+		const double now = mClock.Seconds();
+		if( mLastSeconds >= 0.0 )
+		{
+			const double delta = mDebug.floatClock ? static_cast< double >( static_cast< float >( now ) - static_cast< float >( mLastSeconds ) )
+			                                       : now - mLastSeconds;
+			dt = std::min( std::max( delta, 0.0 ), kMaxFrameDelta );
+		}
+		mLastSeconds = now;
 
-	//---------------------------------------------------------------------
-	// Audio, and whether an update fires this frame.
-	//---------------------------------------------------------------------
-	{
+		//-----------------------------------------------------------------
+		// Audio, and whether an update fires this frame.
+		//-----------------------------------------------------------------
 		float bins[ kAudioBins ] = {};
 		bool any                 = false;
 		if( const ParamInfo* info = FindParamInfo( PT_AUDIO ) )
@@ -368,8 +421,8 @@ FFResult FlipdotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			diag::info( "audio reached the plugin" );
 		}
 		mOnsetFired = mOnset.Frame( now, bins, kAudioBins );
+		decideUpdate( now );
 	}
-	decideUpdate( now );
 	const int mode        = OptionIndex( mParams[ PT_UPDATE ], kUpdateCount );
 	const bool continuous = mode == kUpdateContinuous;
 
@@ -379,6 +432,7 @@ FFResult FlipdotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const int columns = intParam( mParams[ PT_COLUMNS ], kColumnsMin, kColumnsMax );
 	const int rows    = intParam( mParams[ PT_ROWS ], kRowsMin, kRowsMax );
 	const bool offset = OptionIndex( mParams[ PT_LAYOUT ], kLayoutCount ) == kLayoutOffset;
+	const bool regrid = columns != mSign.Columns() || rows != mSign.Rows();
 	mSign.Configure( columns, rows, StuckFromParam( mParams[ PT_STUCK ] ), LateFromParam( mParams[ PT_LATE ] ) );
 
 	const bool pictureResized = pictureWidth != mPictureWidth || pictureHeight != mPictureHeight;
@@ -421,10 +475,12 @@ FFResult FlipdotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	//---------------------------------------------------------------------
 	// 2. Each disc's mean luma, and the target, when a pass needs one: every
-	// frame when continuous, else only on an update.
+	// frame when continuous, else only on an update. A repeat reads none
+	// back (it visits no line and latches nothing) unless the grid changed
+	// under it, so the target always has the sign's size.
 	//---------------------------------------------------------------------
 	const size_t discs = static_cast< size_t >( columns ) * static_cast< size_t >( rows );
-	if( continuous || mFireThisFrame || mTarget.size() != discs )
+	if( ( !repeat && ( continuous || mFireThisFrame ) ) || mTarget.size() != discs )
 	{
 		{
 			ScopedFBOBinding fbo( mMeans.GetGLID(), ScopedFBOBinding::RB_REVERT );
@@ -449,25 +505,31 @@ FFResult FlipdotPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	}
 
 	//---------------------------------------------------------------------
-	// 3. The driver and the discs, on the CPU in double.
+	// 3. The driver and the discs, on the CPU in double. A repeat draws the
+	// angles it uploaded last time, unless the grid changed under it: then
+	// the sign is advanced by no time with no update, so the board it draws
+	// has the grid it is drawn with.
 	//---------------------------------------------------------------------
-	Sign::Settings settings;
-	settings.continuous  = continuous;
-	settings.scanRows    = OptionIndex( mParams[ PT_SCAN ], kScanCount ) == kScanRows;
-	settings.scanRate    = ScanRateFromParam( mParams[ PT_SCAN_RATE ] );
-	settings.onlyChanges = mParams[ PT_ONLY_CHANGES ] > 0.5f;
-	settings.flipTime    = FlipTimeFromParam( mParams[ PT_FLIP_TIME ] );
-	settings.restitution = ReboundFromParam( mParams[ PT_REBOUND ] );
-	if( mRefreshPending )
+	if( !repeat || regrid )
 	{
-		mSign.ForgetCommands();
-		mRefreshPending = false;
-	}
-	mSign.Advance( dt, mFireThisFrame, mTarget, settings );
-	mFirstFrame = false;
+		Sign::Settings settings;
+		settings.continuous  = continuous;
+		settings.scanRows    = OptionIndex( mParams[ PT_SCAN ], kScanCount ) == kScanRows;
+		settings.scanRate    = ScanRateFromParam( mParams[ PT_SCAN_RATE ] );
+		settings.onlyChanges = mParams[ PT_ONLY_CHANGES ] > 0.5f;
+		settings.flipTime    = FlipTimeFromParam( mParams[ PT_FLIP_TIME ] );
+		settings.restitution = ReboundFromParam( mParams[ PT_REBOUND ] );
+		if( mRefreshPending && !repeat )
+		{
+			mSign.ForgetCommands();
+			mRefreshPending = false;
+		}
+		mSign.Advance( dt, mFireThisFrame, mTarget, settings );
+		mFirstFrame = false;
 
-	if( !uploadAngles() )
-		return FF_FAIL;
+		if( !uploadAngles() )
+			return FF_FAIL;
+	}
 
 	//---------------------------------------------------------------------
 	// 4. The board, straight to the host's framebuffer.
@@ -517,6 +579,8 @@ FFResult FlipdotPlugin::DeInitGL()
 	}
 	mAngleColumns = mAngleRows = 0;
 	mFirstFrame                = true;
+	mAdvancedHostTime          = -1.0;
+	mRepeatRun                 = 0;
 	return FF_SUCCESS;
 }
 

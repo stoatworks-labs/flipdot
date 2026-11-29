@@ -356,6 +356,15 @@ const CASES = {
     { set: { update: 0, stuck: 0.5 } }, ...frames(60, 20, 2.0, undefined, 'noise'),
     { set: { stuck: 0, refreshAll: 1 } }, ...frames(60, 30, 2.4, undefined, 'noise'),
   ],
+  'Repeat draws: every instant three times, a press and a regrid between draws, a stopped clock': [
+    ...frames(60, 30).flatMap((f) => [f, f, f]),
+    { set: { update: 3 } }, ...at([0.6, 0.6]),
+    { set: { updateNow: 1 } }, ...at([0.6, 0.6, 0.6, 0.62]),
+    { set: { columns: 33 } }, ...at([0.62, 0.62, 0.64, 0.64]),
+    { set: { refreshAll: 1 } }, ...at([0.64, 0.6402, 0.6405, 0.66]),
+    ...at(Array(20).fill(0.7)),
+    { set: { update: 0 } }, ...at(Array(12).fill(0.75)), ...frames(60, 10, 0.8),
+  ],
   'Onset on silence, Update Now in Onset, Only Changes off in Continuous': [
     { set: { update: 2 } }, ...frames(60, 30, 0, undefined, 'white'),
     { set: { updateNow: 1 } }, ...frames(60, 30, 0.5, undefined, 'white'),

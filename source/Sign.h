@@ -154,6 +154,7 @@ private:
 		return static_cast< size_t >( row ) * static_cast< size_t >( mColumns ) + static_cast< size_t >( column );
 	}
 	void seed( double stuck, double late );
+	std::vector< uint32_t > seededOrder( uint32_t salt ) const;
 	void evolve( Disc& d, const Traits& t, double dt, const Settings& s ) const;
 	void pulse( Disc& d, const Traits& t, uint8_t desired, const Settings& s ) const;
 	float angleOf( const Disc& d, const Traits& t, const Settings& s ) const;
@@ -165,6 +166,7 @@ private:
 	std::vector< Disc > mDiscs;
 	std::vector< Traits > mTraits;
 	std::vector< float > mAngles;
+	std::vector< uint32_t > mStuckOrder, mLateOrder;///< every disc in its seeded order; sorted on a regrid
 
 	// The driver.
 	bool mActive   = false;

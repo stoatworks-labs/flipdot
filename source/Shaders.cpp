@@ -76,8 +76,11 @@ void main()
 			sum += textureLod( Picture, discUV( disc, vec2( -0.375 + 0.25 * float( i ), -0.375 + 0.25 * float( j ) ) ), PictureLod );
 	vec4 m = sum / 16.0;
 
-	//Where the clip is transparent the sign sees black.
-	float luma = dot( m.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * m.a;
+	//The clip arrives premultiplied (an FFGL effect's input), so its colour
+	//is already the colour over black: where it is transparent the sign sees
+	//black, and a half-covered edge half its luma. Multiplying by alpha
+	//again, the rule for straight alpha, read that edge as a quarter.
+	float luma = dot( m.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
 	fragColor = vec4( luma, 0.0, 0.0, 1.0 );
 }
 )";

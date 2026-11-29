@@ -30,6 +30,23 @@
 
     Until it is settled, and for a host that never calls `SetTime`, the real
     clock is used: wrong in origin, right in rate.
+
+    ## The switch is not a seek
+
+    The frame the unit is decided on is the frame the reading changes from
+    the real clock (seconds since the first frame, a fraction of a second by
+    then) to the host's (Resolume's ~88,000 to 499,000 s). Read raw, that was
+    a step of the whole host time ACROSS two clocks, as splitflap found. The
+    plugin clamps a frame's delta to 0.25 s, so the sign took a quarter of a
+    second on that one frame: the driver ran 60 lines ahead at the default
+    240 a second and every disc in the air jumped 0.25 s of its swing;
+    Interval mode took the step as its tick and updated at once; and the
+    onset floor, which follows the flux by the frame's delta, snapped to that
+    one frame's flux, so a quiet rise afterwards fired. So the reading carries
+    on from where the real clock left it by that frame's own host step, and
+    from then on it is the host's time plus that fixed offset. A forced unit
+    (the harness) has no switch and no offset. `debugStepAcross` is the
+    negative control; `fdtest --hostclock` requires it to fail.
 */
 namespace flipdot
 {
@@ -53,10 +70,19 @@ public:
 	/// Resolume does -- including at Resolume's measured ~499 million ms.
 	void ForceMilliseconds() { mScale = 0.001; mForced = true; }
 
+	/// Seconds per host unit: 1.0, 0.001, or 0 while undecided.
+	double Scale() const { return mScale; }
+
+	/// The negative control for "the switch is not a seek": the reading jumps
+	/// from the real clock to the host's raw time on the frame the unit is
+	/// decided, as it did up to v0.2.0. Never set in the plugin.
+	bool debugStepAcross = false;
+
 private:
 	static constexpr int kVotesNeeded = 4;
 
 	double mScale        = 0.0;///< 0 until decided; then 1.0 or 0.001
+	double mOffset       = 0.0;///< seconds added to the host's time from the frame the unit is decided on
 	double mSeconds      = 0.0;
 	double mWallStart    = -1.0;
 	double mLastRaw      = -1.0;

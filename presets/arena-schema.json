@@ -1,0 +1,200 @@
+{
+  "SW Flipdot": {
+    "uid": "FD01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Columns",
+        "type": "range",
+        "min": 4.0,
+        "max": 192.0,
+        "default": 64.0
+      },
+      {
+        "name": "Rows",
+        "type": "range",
+        "min": 2.0,
+        "max": 108.0,
+        "default": 36.0
+      },
+      {
+        "name": "Layout",
+        "type": "choice",
+        "options": [
+          "Square",
+          "Offset"
+        ],
+        "default": "Square",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Disc Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.8500000238418579
+      },
+      {
+        "name": "Colour",
+        "type": "choice",
+        "options": [
+          "Yellow",
+          "Green",
+          "White"
+        ],
+        "default": "Yellow",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Scan",
+        "type": "choice",
+        "options": [
+          "Column by Column",
+          "Row by Row"
+        ],
+        "default": "Column by Column",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Scan Rate",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5927171111106873
+      },
+      {
+        "name": "Update",
+        "type": "choice",
+        "options": [
+          "Continuous",
+          "Interval",
+          "Onset",
+          "Manual"
+        ],
+        "default": "Continuous",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Interval",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6505150198936462
+      },
+      {
+        "name": "Only Changes",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Audio",
+        "type": "choice",
+        "options": [
+          "Local",
+          "Composition",
+          "External"
+        ],
+        "default": "Composition",
+        "values": [
+          2.0,
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Flip Time",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3924720585346222
+      },
+      {
+        "name": "Rebound",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Stuck",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.014999999664723873
+      },
+      {
+        "name": "Late",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.03999999910593033
+      },
+      {
+        "name": "Dither",
+        "type": "choice",
+        "options": [
+          "Threshold",
+          "Bayer 4x4",
+          "Floyd-Steinberg"
+        ],
+        "default": "Bayer 4x4",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Threshold",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.25
+      },
+      {
+        "name": "Light Angle",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      }
+    ]
+  }
+}

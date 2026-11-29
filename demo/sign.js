@@ -579,6 +579,14 @@ export const FACES = [
 const K_MAX_FRAME_DELTA = 0.25;
 
 /**
+ * Flipdot.h's repeat guard: a draw whose host time moved by less than this
+ * (and not backwards) is a repeat of the same instant, up to K_MAX_REPEATS in
+ * a row. A repeat steps nothing.
+ */
+const K_REPEAT_SECONDS = 0.0005;
+const K_MAX_REPEATS = 8;
+
+/**
  * FlipdotPlugin::FlipdotPlugin(), as declared: every parameter the plugin
  * declares, in order, with its name, FFGL type, host-side default, range,
  * elements and group. The page's inspector is built from this list, and
@@ -637,6 +645,8 @@ export class Engine {
     this.target = new Uint8Array(0);
     this.lastSeconds = -1.0;
     this.firstFrame = true;
+    this.advancedHostTime = -1.0;
+    this.repeatRun = 0;
     this.onset = new Onset();
     this.onsetFired = false;
     this.fireThisFrame = false;
@@ -670,6 +680,8 @@ export class Engine {
     this.onset.reset();
     this.nextTick = -1.0;
     this.lastUpdateMode = -1;
+    this.advancedHostTime = -1.0;
+    this.repeatRun = 0;
   }
 
   decideUpdate(now) {
@@ -710,18 +722,34 @@ export class Engine {
    */
   frame(now, pictureWidth, pictureHeight, viewportWidth, viewportHeight, readMeans, bins = null) {
     const P = this.params;
-    let dt = 0.0;
-    if (this.lastSeconds >= 0.0) dt = Math.min(Math.max(now - this.lastSeconds, 0.0), K_MAX_FRAME_DELTA);
-    this.lastSeconds = now;
+    // The repeat guard: Resolume draws each instant two or more times at the
+    // same host time. The clock is declared seconds here, so the host's unit
+    // is 1.
+    let repeat = false;
+    if (!this.firstFrame && this.advancedHostTime >= 0.0) {
+      const moved = now - this.advancedHostTime;
+      repeat = moved >= 0.0 && moved < K_REPEAT_SECONDS && ++this.repeatRun <= K_MAX_REPEATS;
+    }
+    if (!repeat) {
+      this.repeatRun = 0;
+      this.advancedHostTime = now;
+    }
 
-    this.onsetFired = this.onset.frame(now, bins, bins ? K_AUDIO_BINS : 0);
-    this.decideUpdate(now);
+    let dt = 0.0;
+    if (repeat) this.fireThisFrame = false;
+    else {
+      if (this.lastSeconds >= 0.0) dt = Math.min(Math.max(now - this.lastSeconds, 0.0), K_MAX_FRAME_DELTA);
+      this.lastSeconds = now;
+      this.onsetFired = this.onset.frame(now, bins, bins ? K_AUDIO_BINS : 0);
+      this.decideUpdate(now);
+    }
     const mode = optionIndex(P[PT.UPDATE], K_UPDATE_COUNT);
     const continuous = mode === K_UPDATE_CONTINUOUS;
 
     const columns = intParam(P[PT.COLUMNS], K_COLUMNS_MIN, K_COLUMNS_MAX);
     const rows = intParam(P[PT.ROWS], K_ROWS_MIN, K_ROWS_MAX);
     const offset = optionIndex(P[PT.LAYOUT], K_LAYOUT_COUNT) === K_LAYOUT_OFFSET;
+    const regrid = columns !== this.sign.columns || rows !== this.sign.rows;
     this.sign.configure(columns, rows, stuckFromParam(P[PT.STUCK]), lateFromParam(P[PT.LATE]));
     this.pictureWidth = pictureWidth;
     this.pictureHeight = pictureHeight;
@@ -733,7 +761,7 @@ export class Engine {
 
     const discs = columns * rows;
     let means = null;
-    if (continuous || this.fireThisFrame || this.target.length !== discs) {
+    if ((!repeat && (continuous || this.fireThisFrame)) || this.target.length !== discs) {
       means = {
         Grid: [columns, rows],
         OffsetRows: offset ? 1 : 0,
@@ -754,21 +782,25 @@ export class Engine {
       flipTime: flipTimeFromParam(P[PT.FLIP_TIME]),
       restitution: reboundFromParam(P[PT.REBOUND]),
     };
-    if (this.refreshPending) {
-      this.sign.forgetCommands();
-      this.refreshPending = false;
-    }
-    this.sign.advance(dt, this.fireThisFrame, this.target, settings);
-    this.firstFrame = false;
-    if (this.fireThisFrame) this.fires += 1;
+    // A repeat keeps the angles it uploaded last, unless the grid changed
+    // under it: then the sign advances by no time with no update.
+    if (!repeat || regrid) {
+      if (this.refreshPending && !repeat) {
+        this.sign.forgetCommands();
+        this.refreshPending = false;
+      }
+      this.sign.advance(dt, this.fireThisFrame, this.target, settings);
+      this.firstFrame = false;
+      if (this.fireThisFrame) this.fires += 1;
 
-    // uploadAngles: cos and sin in double, of the float angle, stored as float.
-    const angles = this.sign.angles;
-    if (this.turn.length !== angles.length * 2) this.turn = new Float32Array(angles.length * 2);
-    for (let i = 0; i < angles.length; i += 1) {
-      const phi = angles[i];
-      this.turn[2 * i] = Math.cos(phi);
-      this.turn[2 * i + 1] = Math.sin(phi);
+      // uploadAngles: cos and sin in double, of the float angle, stored as float.
+      const angles = this.sign.angles;
+      if (this.turn.length !== angles.length * 2) this.turn = new Float32Array(angles.length * 2);
+      for (let i = 0; i < angles.length; i += 1) {
+        const phi = angles[i];
+        this.turn[2 * i] = Math.cos(phi);
+        this.turn[2 * i + 1] = Math.sin(phi);
+      }
     }
 
     const colour = optionIndex(P[PT.COLOUR], K_COLOUR_COUNT);
@@ -785,6 +817,6 @@ export class Engine {
       LightSinCos: [f32(Math.sin(light)), f32(Math.cos(light))],
       MixAmount: P[PT.MIX],
     };
-    return { dt, mode, continuous, columns, rows, discs, means, board, turn: this.turn, settings, fired: this.fireThisFrame };
+    return { dt, mode, continuous, columns, rows, discs, means, board, turn: this.turn, settings, fired: this.fireThisFrame, repeat };
   }
 }
