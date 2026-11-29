@@ -7,12 +7,15 @@
 > The wipe lands on the frame the scan rate says it should, even on Resolume's 499,000,000 ms
 > clock, Only Changes moves only the discs whose target differs, a sign with no update holds bit
 > for bit, the stuck discs are the fraction you asked for, and the colour face's width follows
-> the stated swing within its **1.1 px** tolerance (0.99 px at worst). Twelve
+> the stated swing within its **1.1 px** tolerance (0.99 px at worst). Drawing each instant three
+> times, as Resolume does, gives the same picture as drawing it once. Fifteen
 > negative controls, each of which must fail, all do, every one of the 20 controls is proven to
 > change the picture at both rasters, and the bundle registers, instantiates and lights pixels
-> under the fleet's oxbow host. On Windows it passes the fleet's Arena gate, 9 of 9, in Resolume
-> Arena 7.27.1 on software rendering. **It has never been loaded into Resolume on macOS.** The
-> numbers are under Status, below.
+> under the fleet's oxbow host. In Resolume on macOS it's only been driven through Arena's REST
+> API: v0.2.1 loads in Arena 7.29, and its six presets are listed, recalled exactly and drawn
+> there as stills on a test picture, never watched moving. On Windows a v0.1.0 build passed the
+> fleet's Arena gate, 9 of 9, in Resolume Arena 7.27.1 on software rendering.
+> v0.2.1 on Windows: WINDOWS_PENDING. The numbers are under Status, below.
 
 Your clip on an electromagnetic flip-dot sign, as an FFGL **effect** for Resolume Arena and
 Avenue. The discs swing over, bounce off their stops, and on an old sign a few of them have given
@@ -122,9 +125,81 @@ swing with a small rebound, a few dead dots and slow coils, Bayer at a
 threshold of 0.25 (the bundled demo clips are dark: their mean luma runs from
 0 to 56 of 255), lit 24° from the left.
 
+## Presets in Resolume's preset menu
+
+From v0.2.1, Resolume's own preset menu (the dropdown at the top of the effect's
+panel) has six presets for SW Flipdot. Flipdot has no Preset control, so all six
+are Arena-only:
+
+- **Factory Default**: the plugin's defaults, a way back to the out-of-the-box
+  sign.
+- **Slow Swing**: the user guide's first two steps, without the switch to Manual.
+  30 lines a second, about half a second a swing with the full rebound, lit from
+  60°.
+- **Fine Diffused**: Floyd–Steinberg at 600 lines a second. It leaves the sign's
+  size alone, so for the guide's finer 128 × 72 sign set Columns and Rows yourself.
+- **Worn Sign**: an old sign. A fifth of the discs stuck, half on weak coils, and
+  a livelier rebound (0.45).
+- **Shiver Refresh**: row by row with Only Changes off, so every disc is pulsed
+  on every pass; 80 ms swings with the full rebound, so the ones already right
+  shiver in their stops.
+- **Station White**: white discs in offset rows, 0.95 of the pitch, a hard
+  Threshold dither, 600 lines a second.
+
+`presets/arena.json` has the exact names and values; the
+[user guide](docs/USER-GUIDE.md) says what each control does. Threshold stays at
+0.25 in all six, because Resolume's bundled clips are dark.
+
+There's nothing to install: the first time Arena or Avenue loads Flipdot, it
+writes them into `Documents/Resolume Arena/Presets/Video Effects/SW Flipdot/`
+(Avenue's own folders in Avenue) before Resolume reads that folder. Loaded
+anywhere but Resolume, it writes nothing. No preset touches Columns or Rows (the
+sign's size, so a sign sized for a wall keeps its size), Update or Interval (how
+your show drives the sign: a preset that set Manual would freeze it until Update
+Now), the Audio routing, Mix or Arena's Opacity. Update Now and Refresh All are
+buttons, which Arena doesn't list. In Interval, Onset and Manual a preset's
+Dither and Threshold show on the next update, because the sign holds its picture
+until then. Flipdot only replaces a preset it wrote and you haven't changed:
+edit one and yours stays, delete one and it stays gone. Delete the `SW Flipdot`
+folder to get them all back, or set `STOATWORKS_ARENA_PRESETS=off` to stop it
+writing anything.
+
 ## Status
 
-**v0.2.0, released 2026-10-20, and still early days.** There's a user guide at
+**v0.2.1, and still early days.** v0.2.0 came out on 20 October 2026. v0.2.1
+adds the presets above, and:
+
+- **Onset no longer fires extra updates under Resolume.** Resolume draws each
+  instant more than once, for its previews, thumbnails and second outputs. Each
+  extra draw used to step the sign and see silence, so the next real rise always
+  counted as an onset. A repeat draw now draws the sign as it stands and steps
+  nothing, and drawing the same frame three times costs about half what it did
+  (1920×1080: 4.02 ms → 2.03–2.16 ms).
+- **A wipe or an Interval beat in progress a few frames after the effect loads
+  is no longer thrown off** when the plugin works out how Resolume counts time.
+  On the frame it decided Resolume's clock was in milliseconds, its reading used
+  to jump about 499,000 s, which the sign took as a quarter-second lurch: a wipe
+  in flight jumped ahead, Interval lost its beat and a small rise fired Onset.
+- **Partly transparent clips and soft edges no longer read too dark.** Resolume
+  hands an effect premultiplied colour, and the plugin applied alpha a second
+  time. Opaque clips give the same bytes as v0.2.0.
+- **It gives Resolume's graphics state back exactly as it found it**, and
+  Resolume's own blending and pixel settings no longer change its picture.
+- **Adding it is quicker.** Creating the effect ran a shell command (4.7 ms in
+  the harness); it now takes about 0.01 ms, and the log folder is only made once
+  there's something to log. On macOS a log path with a quote in it now works.
+  Inside Resolume, the first instance also writes the bundled presets.
+- **Moving Stuck or Late is cheaper**: 3.69 ms → 1.92–1.96 ms a frame at
+  1920×1080 on the largest sign, with Stuck moving every frame.
+
+**macOS, v0.2.1 in Resolume Arena 7.29**: Resolume has only driven it through
+its REST API. It loads, and every one of the six presets is listed under SW
+Flipdot and recalls exactly the values `presets/arena.json` asks for, read back
+through the API. Each was drawn there as a still on a test picture; none was
+watched moving, so the wipe, the swing and the fixes above are proven by the
+harness, not in Resolume.
+
+There's a user guide at
 [stoatworks-labs.com/software/flipdot/guide/](https://stoatworks-labs.com/software/flipdot/guide/).
 
 What I've verified, by measurement on this Mac (Apple Silicon, macOS 26.4), with
@@ -162,7 +237,37 @@ What I've verified, by measurement on this Mac (Apple Silicon, macOS 26.4), with
   onset and no disc moved in 61 frames; a step to 1.0 fired on its frame and
   the whole sign turned; a retrigger into loud audio fired nothing and the
   sign held its picture. Nothing assumes the bins are linear in frequency.
-- **No dead controls.** All 19 change the picture at 640×360 and 320×180.
+- **Repeat draws** (from v0.2.1). Five films at each raster, drawn once and drawn
+  three times an instant (Continuous with the card drifting, Interval at 0.25 s,
+  Manual with two presses and a Refresh All, Onset on a swell every 40 frames, a
+  regrid): **0 frames differ**, and Onset fired 4 times either way. v0.2.0's
+  Onset film differed on 58 of its 160 frames at 640×360 and fired 5 times drawn
+  three times. `verify.sh` also films 360 frames through every Update mode once
+  and three times an instant: the same bytes.
+- **Resolume's clock** (from v0.2.1). SetTime in milliseconds from 499,000,000,
+  the unit measured rather than told: decided on frame 4, and from then on every
+  step is one frame to within 4.2e-11 s (v0.2.0: a step of 4.99e5 s). A wipe
+  pressed across the switch lands within a frame of ⌈2.4 L + 6.5⌉ on all 144
+  discs, 117 of them exactly (v0.2.0: all 144 more than two frames off, by up to
+  15); Interval at 2 s holds its beat (v0.2.0: off it on 70 frames); a small rise
+  after the switch fires nothing.
+- **The host's GL state** (from v0.2.1). A host state that is none of the
+  defaults (its own program, vertex array, buffer and textures on eight units,
+  blending, depth test, culling and scissor on, a pack alignment of 8) comes back
+  unchanged from InitGL and 30 frames with a regrid and a dither change: **0**
+  items changed over 31 calls (v0.2.0: 162), and the picture byte for byte the
+  one drawn under default state.
+- **A keyed clip** (from v0.2.1). A 16×9 sign under a hard threshold at 0.5,
+  each column white at alpha (c + 0.5)/16, premultiplied: the discs turn exactly
+  where alpha ≥ 0.5, **0 of 144** wrong (v0.2.0: 27, read as alpha²). The output
+  stays premultiplied at Mix 1 and 0.5, and the surround a square sign leaves
+  stays exactly transparent.
+- **The constructor** (from v0.2.1): 0.010–0.016 ms against v0.2.0's 4.7 ms. It
+  makes no log folder; the first log line makes it, through a path with quotes
+  in it.
+- **The Arena presets.** `verify.sh`'s "Arena presets" step: the XML compiled
+  into the plugin is what `presets/arena.json` says.
+- **No dead controls.** All 20 change the picture at 640×360 and 320×180.
 - **The pipe.** Three 64×36 frames are 27,648 bytes; a reader that hangs up
   gets exit status 1, not SIGPIPE's 141.
 - **The mutation test.** One character of the shipped GLSL (the disc radius
@@ -174,7 +279,10 @@ What I've verified, by measurement on this Mac (Apple Silicon, macOS 26.4), with
   builds): **1.12–1.27 ms at 1280×720, 1.87–2.28 ms at 1920×1080,
   3.04–3.77 ms at 3840×2160**, the range of the four `verify.sh` runs of
   2026-09-25 (load average 3 to 6). A read-back of the grid of means stalls
-  the GPU once a frame.
+  the GPU once a frame. From v0.2.1 the bench adds four lines at 1920×1080
+  with the card drifting 3 px a frame: three draws an instant take
+  2.03–2.16 ms (v0.2.0: 4.02 ms), and Stuck moving every frame 1.92–1.96 ms
+  (v0.2.0: 3.69 ms).
 - The bundle is universal (`lipo`: x86_64 arm64), exports `plugMain`, ad-hoc
   signs, and probes under oxbow as **SW Flipdot / FD01 / effect**.
 - **Looked at, not measured:** ten of Resolume's bundled demo clips through
@@ -184,21 +292,27 @@ What I've verified, by measurement on this Mac (Apple Silicon, macOS 26.4), with
 
 What isn't verified:
 
-- **Never loaded into Resolume on macOS.** Everything above is the offline harness
-  driving the real plugin class in a headless GL context.
+- **In Resolume on macOS, only driven through Arena's REST API** (above): it
+  loads, and its presets list, recall and draw as stills. Everything else is
+  the offline harness driving the real plugin class in a headless GL context.
+  The v0.2.1 fixes are proven against the harness's stand-ins for what
+  Resolume does (repeat draws, a millisecond clock, a dirtied GL state,
+  premultiplied input), not watched in Resolume.
 - **No real audio has reached it in a host.** The onset detector is
   splitflap's, with its constants from synthetic spectra.
-- **Windows, in Resolume, on software rendering only.** A build of this
-  source loads, registers and renders in Resolume Arena 7.27.1 on win-lab
+- **Windows, in Resolume, on software rendering only.** A v0.1.0 build
+  loads, registers and renders in Resolume Arena 7.27.1 on win-lab
   (Mesa llvmpipe, no GPU): the fleet's Arena gate, 9 of 9, every parameter
   as declared, 12 controls (with Arena's Opacity) shown moving the picture.
   The seven that act only while discs move (Scan, Scan Rate, Update,
   Interval, Flip Time, Rebound, Late) can't act on the gate's still carrier,
   where the sign settles once, and Audio wasn't tested (no sound device).
+  v0.2.1 on Windows: WINDOWS_PENDING.
 - **What the read-back costs inside Resolume** is unmeasured: the means are
   read back to the CPU with a synchronous `glReadPixels`, a stall once a
   frame in Continuous.
-- No presets, no OpenFX port.
+- No OpenFX port, and no Preset control: the six presets are only in
+  Resolume's own menu.
 
 ## Browser demo
 
@@ -218,8 +332,8 @@ listed at the foot of the page. `tools/verify.sh` runs both checks, and a push t
 
 Build it (below) and run `cmake --install build`, which puts `Flipdot.bundle` into
 `~/Documents/Resolume Arena/Extra Effects`; for Avenue pass
-`--prefix "$HOME/Documents/Resolume Avenue/Extra Effects"`. Nothing in this
-repo has run inside Resolume on macOS.
+`--prefix "$HOME/Documents/Resolume Avenue/Extra Effects"`. On macOS, Resolume
+has only driven v0.2.1 through Arena's REST API (see Status).
 
 ## Building
 
@@ -245,6 +359,11 @@ picture back:
     ./build/fdtest --rotation                        # the swing against the torques
     ./build/fdtest --resize                          # the sign across a resize and a regrid
     ./build/fdtest --prime                           # frame one fires nothing
+    ./build/fdtest --repeats                         # three draws an instant draw what one does
+    ./build/fdtest --hostclock                       # Resolume's ms clock, measured: no jump
+    ./build/fdtest --glstate                         # the host's GL state comes back as it was
+    ./build/fdtest --alpha                           # a keyed clip, premultiplied in and out
+    ./build/fdtest --construct                       # the constructor: microseconds, no disk
     ./build/fdtest --negative                        # every broken model must fail
     FDTEST_RENDERER=software ./build/fdtest --wipe   # on the software renderer
     ./build/fdtest --bench                           # 720p, 1080p, 4K on a 192 x 108 sign
@@ -258,14 +377,26 @@ Frames for video, in the fleet's format:
       | ./build/fdtest --pipe --size 1920x1080 --fps 60 --script cues.txt \
       | ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1080 -r 60 -i - out.mov
 
+`--repeat 3` with `--out` or `--pipe` draws every frame three times at the same
+host time, as Resolume does. With nothing on stdin, `--pipe` films the test card,
+moving if you give it `--drift`.
+
 `tools/clips.sh` runs Resolume's bundled demo clips through the defaults and
 writes a still of each.
+
+The presets in Resolume's menu are written by hand in `presets/arena.json`.
+`arena_presets.py build .`, from the fleet's preset kit
+(stoatworks-backend/resolume-presets), turns that into the XML under
+`presets/arena/`, which is committed and compiled into the plugin, and
+`tools/verify.sh` checks it is current.
 
 ## Diagnostics
 
 `source/Diag.{h,cpp}` is a log file only, with no crash handler (this runs inside
 Resolume). It records the GL driver, which shader failed if one did, the host
-clock's unit, and whether audio ever reached the layer.
+clock's unit, whether audio ever reached the layer, and what the preset installer
+did. From v0.2.1 the folder and the file are made with the first line logged,
+not up front.
 
     ~/Library/Logs/flipdot/flipdot.YYYY-MM-DD.log
 

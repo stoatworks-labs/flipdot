@@ -17,7 +17,7 @@ are all that hardware doing its thing. Nobody animated them.
 plugin's offline harness from one of Resolume's bundled demo clips rather than captured from
 Resolume.*
 
-> **Before you rely on this:** this is **v0.2.0**, and it's still early days. The sign is measured
+> **Before you rely on this:** this is **v0.2.1**, and it's still early days. The sign is measured
 > rather than asserted, by a harness that drives the real plugin class and reads each claim back
 > out of the picture, at two rasters and on Apple's software renderer. After a whole-sign change
 > every disc of line L finishes its swing on frame ⌈2.4 L + 6.5⌉ exactly, column by column, row by
@@ -28,8 +28,10 @@ Resolume.*
 > pressed. The colour face's width follows the stated swing within a 1.1 px tolerance (0.99 px at
 > worst) against the harness's own
 > integration of the torques, a resize and a regrid keep every disc's side, and loud audio on the
-> first frame fires nothing. Twelve faults, put in on purpose, are shown to make those checks
-> fail, and all 20 controls are shown to change the picture.
+> first frame fires nothing. Drawing each moment three times, as Resolume does, gives the same
+> picture as drawing it once, and Resolume's millisecond clock is taken over without a jump.
+> Fifteen faults, put in on purpose, are shown to make those checks fail, and all 20 controls are
+> shown to change the picture.
 >
 > **The sign's constants are chosen, not measured from a real sign**: the swing's torque law, the
 > rebound's restitution, the light and the colours. **The onset detector's constants were set on
@@ -37,15 +39,17 @@ Resolume.*
 > run on the CPU after a read-back from the GPU, about 2 ms a frame at 1080p on the largest sign;
 > **what that read-back's stall costs inside a real Resolume composition hasn't been measured.**
 >
-> It has **never been loaded into Resolume on macOS**: the one host it's run in there is the
-> fleet's own test host, `oxbow`. On Windows, a build of this source loads, registers and renders
-> in Resolume Arena 7.27.1, with every control matching what the plugin declares (the fleet's
-> Arena gate, 9 of 9 checks), but on software rendering (win-lab, Mesa llvmpipe, no GPU), so that
-> says nothing about a GPU or about speed. Twelve controls, Arena's own Opacity among them, were
-> shown moving the picture there. The seven that act only while discs are moving (Scan, Scan
-> Rate, Update, Interval, Flip Time, Rebound, Late) can't act on the gate's still carrier, where
-> the sign settles once, so they weren't tested there, and Audio wasn't tested (no sound device).
-> The harness covers those. Try it on a spare layer before you put it in a show.
+> On macOS, Resolume has only driven v0.2.1 through Arena's REST API: it loads in Arena 7.29, and
+> its six presets are listed, each recalls exactly, and each was drawn there as a still on a test
+> picture, never watched moving. The fleet's own test host, `oxbow`, has run it too. On Windows, a
+> build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every control
+> matching what the plugin declares (the fleet's Arena gate, 9 of 9 checks), but on software
+> rendering (win-lab, Mesa llvmpipe, no GPU), so that says nothing about a GPU or about speed.
+> Twelve controls, Arena's own Opacity among them, were shown moving the picture there. The seven
+> that act only while discs are moving (Scan, Scan Rate, Update, Interval, Flip Time, Rebound,
+> Late) can't act on the gate's still carrier, where the sign settles once, so they weren't
+> tested there, and Audio wasn't tested (no sound device). The harness covers those.
+> v0.2.1 on Windows: WINDOWS_PENDING. Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
 
@@ -172,6 +176,17 @@ A switch from Continuous to one of the others lets the pass in flight finish: at
 it can still be running seconds later, and an Update Now pressed then gives the lines it hasn't
 reached the new picture first.
 
+Resolume draws each moment more than once, at the same time, for its previews, its thumbnails and
+any second output. From v0.2.1 only the first draw of a moment moves the sign; the others draw it
+as it stands. Before, each extra draw stepped the sign and the onset detector and heard silence, so
+the next real rise always counted as an onset and Onset fired extra updates.
+
+For the first few frames after it loads, the plugin runs on its own clock while it works out
+whether Resolume counts time in seconds or milliseconds, then moves on to Resolume's. From v0.2.1
+that move carries on from where its own clock left off. Before, the reading jumped by about
+499,000 s on that frame, and the sign took it as a quarter-second lurch: a wipe in flight jumped
+ahead, Interval lost its beat, and a small rise could fire Onset.
+
 **Interval:** 0 to 1, default 0.65. Interval mode's period: 0.1 × 100^value seconds, from 0.1 s to
 10 s, **2 s at the default**; 0.59 is 1.5 s, 0.5 is 1 s. A stall gives one update, not a burst.
 
@@ -221,8 +236,11 @@ neighbours.
 of each disc's patch of the clip becomes one bit. **Threshold**: a hard cut. **Bayer 4x4**: an
 ordered 4 × 4 matrix, a regular pattern across the sign. **Floyd-Steinberg**: error diffusion,
 serpentine. Each disc reads the mean Rec. 709 luma of its cell, by the clip's alpha, so a
-transparent area reads as black. In Continuous, Floyd–Steinberg re-diffuses the whole picture
-every sweep, so noise in a clip becomes discs flipping all over the sign.
+transparent area reads as black. Resolume hands an effect its colour already multiplied by alpha,
+and from v0.2.1 the plugin reads it as it arrives: a half-transparent edge reads at half its
+brightness. Before, alpha was applied a second time and soft edges read too dark. Opaque clips are
+unchanged. In Continuous, Floyd–Steinberg re-diffuses the whole picture every sweep, so noise in a
+clip becomes discs flipping all over the sign.
 
 **Threshold:** 0 to 1, default 0.25. The brightness that lights half the discs. It's a tone
 curve through black, (Threshold, one half) and white, for every dither: black stays black and
@@ -239,12 +257,50 @@ non-matching shape leaves is transparent.
 
 ---
 
+## Presets in Resolume's preset menu
+
+From v0.2.1, Resolume's own preset menu, the dropdown at the top of the effect's panel, has six
+presets for SW Flipdot. Flipdot has no Preset control of its own, so all six are Arena-only:
+
+- **Factory Default**: the plugin's defaults. Pick it to get back to the out-of-the-box sign.
+- **Slow Swing**: steps 1 and 2 of Start here, without the switch to Manual. Scan Rate 30 lines a
+  second, Flip Time about half a second, Rebound at 1 (the full rebound), Light Angle 60°. Every
+  change is a slow wipe of slow swings that narrow to a bright edge, land and bounce.
+- **Fine Diffused**: step 5's Floyd–Steinberg, swept at 600 lines a second. It doesn't change the
+  sign's size, so set Columns 128 and Rows 72 yourself for step 5's finer sign.
+- **Worn Sign**: step 6. Stuck and Late at 1, so a fifth of the discs are dead and half the coils
+  weak, and Rebound 0.75 (a restitution of 0.45).
+- **Shiver Refresh**: steps 3 and 4. Row by Row, Only Changes off, 80 ms swings and the full
+  rebound: the picture comes down the sign, and the discs already right shiver in their stops on
+  every pass.
+- **Station White**: white discs in Offset rows at 0.95 of the pitch, a hard Threshold dither and
+  600 lines a second.
+
+`presets/arena.json`, in the source, has the exact names and values; the Sign, Driver, Discs and
+Look sections above say what each value does. Every preset keeps Threshold at 0.25, because
+Resolume's bundled clips are dark.
+
+There's nothing to install. The first time Arena or Avenue loads Flipdot, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Flipdot/` (Avenue's own folders in Avenue)
+before Resolume reads that folder, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing. They leave **Columns** and **Rows** alone (the sign's size, so a sign
+sized for a wall keeps its size), and **Update** and **Interval** (how your show drives the sign:
+a preset that set Manual would freeze it until Update Now), the **Audio** routing, **Mix** and
+Arena's own Opacity. **Update Now** and **Refresh All** are buttons, which Arena doesn't list in a
+preset. In Interval, Onset and Manual a preset's Dither and Threshold show on the next update,
+because the sign holds its picture until then. Flipdot only replaces a preset it wrote and you
+haven't changed: edit one and yours stays, delete one and it stays gone. Delete the whole
+`SW Flipdot` folder to get them all back, or set the environment variable
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
+---
+
 ## How it works
 
 1. **Copy** (GPU). The clip into a mipmapped buffer.
 2. **Means** (GPU), when a pass needs a picture (every frame in Continuous, on an update
-   otherwise): one value per disc, the mean luma × alpha of its cell, from sixteen taps at a mip
-   level fine enough for the pitch.
+   otherwise): one value per disc, the mean luma of its cell as the clip arrives (already
+   multiplied by alpha), from sixteen taps at a mip level fine enough for the pitch.
 3. **Read-back** of that grid to the CPU (192 × 108 values at most).
 4. **Dither** the grid to one bit per disc (CPU).
 5. **Advance the sign** by the frame's time (CPU, double precision): the lines the driver reaches
@@ -257,6 +313,11 @@ non-matching shape leaves is transparent.
 The sign is on the CPU because the look is all timing: line L of a pass is reached L ÷ Scan Rate
 after the pass began, inside whatever frame that falls in, and Resolume's clock can't be carried
 in a GPU float. The dither is on the CPU because Floyd–Steinberg is serial.
+
+A repeat draw of the same moment (see Update, above) skips steps 2 to 5 and the upload, and draws
+the sign as it stands. From v0.2.1 the plugin also sets its own drawing state for its passes and
+gives Resolume's back exactly as it found it, so Resolume's own blending and pixel settings can't
+change the picture, and nothing of the plugin's is left behind for Resolume's next layer.
 
 ---
 
@@ -277,6 +338,11 @@ host's own layers included. **That stall inside a real Resolume composition hasn
 measured**; on a busy composition it may cost more than these figures. I haven't timed anything on
 Windows.
 
+From v0.2.1, at 1920 × 1080 on the same sign with the picture drifting 3 pixels a frame, drawing
+each moment three times, as Resolume does for its previews and outputs, costs 2.03–2.16 ms a
+moment (4.02 ms in v0.2.0), because the extra draws read nothing back and step nothing. Moving
+Stuck or Late every frame costs 1.92–1.96 ms (3.69 ms in v0.2.0).
+
 ---
 
 ## If it looks wrong
@@ -288,6 +354,17 @@ Lower Threshold, or lift the clip with a brightness effect ahead of this one.
 picture until an update. Press Update Now, or choose Continuous.
 
 **Onset never fires.** No audio is routed to the effect: choose a source under Audio.
+
+**Onset fires more often than the music, or again on the tail of a hit.** From v0.2.1 it
+shouldn't. Resolume draws the same moment again for its previews, thumbnails and outputs, and each
+extra draw used to step the onset detector and hear silence, so the next real rise always counted
+as an onset. If you still see it, it's a bug worth reporting, with the host and version.
+
+**A wipe or the Interval beat jumps a few frames after the effect is added.** From v0.2.1 it
+shouldn't: that was the plugin moving from its own clock to Resolume's (see Update).
+
+**The soft edges of a keyed clip read too dark.** Fixed in v0.2.1: alpha was being applied twice.
+A transparent area still reads as black discs, by design.
 
 **Continuous lags, or part of the sign shows an old picture.** At a low Scan Rate a sweep takes a
 while, and a column the driver hasn't reached again still shows what was there. Raise Scan Rate.
@@ -302,6 +379,11 @@ to land the ones it freed.
 
 **The discs look dim and brown.** Light Angle is high: the faces are lit from the side. Lower it.
 
+**Resolume stalls for a moment when you add the effect.** From v0.2.1 it shouldn't: creating the
+effect used to start a shell command, a few milliseconds' work, and now takes about a hundredth of
+a millisecond in the harness. Inside Resolume the first one created also writes the bundled
+presets, once.
+
 **SW Flipdot isn't in the effects browser.** Check the folder under Installing, and that Resolume
 was restarted.
 
@@ -313,13 +395,20 @@ macOS    ~/Library/Logs/flipdot/flipdot.YYYY-MM-DD.log
 Windows  %LOCALAPPDATA%\flipdot\logs\flipdot.YYYY-MM-DD.log
 ```
 
+From v0.2.1 the folder and the file are made with the first line logged, and on macOS a log path
+with a quote in it (an apostrophe in your home folder's name, say) no longer stops the log being
+written.
+
 ---
 
 ## Known limits
 
-- **Never loaded into Resolume on macOS**, and nothing has driven the controls in a host there. How
-  Resolume's clock arrives, whether it hands over straight or premultiplied alpha, and what the
-  read-back costs inside a busy composition are untested.
+- **In Resolume, only driven through Arena's REST API.** On macOS, v0.2.1 loads in Arena 7.29 and
+  its six presets are listed, recalled exactly and drawn as stills on a test picture; nobody has
+  watched it moving in Arena's window. The plugin reads its input as premultiplied, which is what
+  FFGL hands an effect, and takes Resolume's clock over from its own without a jump, but both are
+  proven by the harness, not watched in Arena, and what the read-back costs inside a busy
+  composition is untested. v0.2.1 on Windows: WINDOWS_PENDING.
 - **No real audio has reached it in a host.** Onset's constants come from synthetic spectra.
 - **The sign's constants are chosen, not measured**: the constant-pull swing, the latch pulling
   back at twice the drive, the restitution, the light, the paint and the recess.
@@ -332,7 +421,8 @@ Windows  %LOCALAPPDATA%\flipdot\logs\flipdot.YYYY-MM-DD.log
   frame of latency.
 - **Only ever run on an Apple M4 Max**, although the macOS build contains an Intel slice. On
   Windows, see the note at the top of this guide.
-- **No presets, no OpenFX version**, and no clatter, I'm afraid: FFGL has no audio output.
+- **No Preset control** (the six presets are only in Resolume's own menu), **no OpenFX version**,
+  and no clatter, I'm afraid: FFGL has no audio output.
 - **There's a browser demo** at [flipdot-demo.stoatworks-labs.com](https://flipdot-demo.stoatworks-labs.com).
   It's a port to a web page rather than the plugin: the shaders run in WebGL2 unedited, and the
   sign, the discs and the dither are rewritten in JavaScript (checked against the C++ frame by

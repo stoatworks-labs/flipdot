@@ -507,8 +507,9 @@ const demo = mountDemo({
   // looked at it on this page.
   sources: ['scene', 'spot', 'ramp', 'grid', 'bars', 'detail'],
 
-  // The plugin ships no factory presets. These are the page's own, expressed
-  // entirely in the plugin's parameters and reachable with the controls.
+  // The plugin's own presets live in Resolume's preset menu (presets/arena.json,
+  // from v0.2.1). These are the page's own, expressed entirely in the plugin's
+  // parameters and reachable with the controls.
   presets: {
     'Slow driver: watch the wipe': { scanRate: S.scanRateToParam(20), flipTime: S.flipTimeToParam(0.12) },
     'Manual: press Update Now': { update: 3, scanRate: S.scanRateToParam(60), flipTime: S.flipTimeToParam(0.15) },

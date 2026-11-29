@@ -25,14 +25,22 @@ parameter list.
   — a cue script is `frame  Parameter Name  value`; standard parameters ramp
   between keys, options/booleans/integers/events STEP. A reader that hangs up
   gets exit 1 (SIGPIPE is ignored). With nothing on stdin and `--frames N` it
-  films the test card.
+  films the test card, moving under `--drift PX`.
+- `--repeat N` (with `--out` or `--pipe`) draws every frame N times at one
+  SetTime, as Resolume does
 - List parameters: `./build/fdtest --list` (prints the real range of an option)
 - Demo clips: `tools/clips.sh [out-dir]` (needs ffmpeg and a Resolume install)
 
 ## Verify
-- Everything: `tools/verify.sh` (fresh universal build + every check on both
-  renderers + two sweeps; bash, not zsh). Logs go to `$TMPDIR/flipdot-verify`
-  (or `$FLIPDOT_LOGS`).
+- Everything: `tools/verify.sh` (fresh universal build + the eleven checks on
+  the GPU and nine of them on the software renderer + the negatives +
+  `--construct` + the repeat-draws film + two sweeps + the bundle and oxbow +
+  the bench + the Arena presets; bash, not zsh). Logs go to
+  `$TMPDIR/flipdot-verify` (or `$FLIPDOT_LOGS`). It ends "all checks passed".
+- **What CI runs** (`ci.yml`): `--wipe --changes --bistable --stuck --rotation
+  --resize --prime --negative --names` and the sweep at 320x180. Not the v0.2.1
+  checks (`--repeats --hostclock --glstate --alpha --construct`), the
+  repeat-draws film or the Arena presets step: run `verify.sh`.
 - **The checks, each read off the rendered picture at 640x360 and 320x180:**
   - `./build/fdtest --wipe` — line L of a whole-sign change lands on frame ceil(2.4 L + 6.5), exactly; by column, by row, and on Resolume's 499,000,000 ms clock
   - `./build/fdtest --changes` — Only Changes moves exactly the discs whose target differs; Refresh All (Only Changes off, or the button) moves every disc and the unchanged ones come back bit-identical
@@ -41,12 +49,42 @@ parameter list.
   - `./build/fdtest --rotation` — the colour face's width against 2r|cos θ| from the harness's own integration of the torques, within 1.1 px
   - `./build/fdtest --resize` — a picture resize mid-pass and a 16 → 32 column regrid keep every disc's side
   - `./build/fdtest --prime` — loud audio on frame one, and after a retrigger, fires nothing; a real onset fires
-  - `./build/fdtest --negative` — every check against its broken model; each must fail
+  - `./build/fdtest --repeats` — five films (every Update mode, an Onset swell, a regrid) drawn three times an instant are byte for byte the films drawn once, with the same onset count (v0.2.1)
+  - `./build/fdtest --hostclock` — SetTime in ms from 499,000,000, the unit measured, not forced: from the switch every step is one frame within 1 µs; a wipe across it within two frames; Interval keeps its beat; a small rise fires nothing (v0.2.1)
+  - `./build/fdtest --glstate` — a dirtied host state (eight texture units, program, VAO, blend/depth/cull/scissor on, pack alignment 8) comes back unchanged from InitGL and 30 frames with a regrid to 63 columns, and the picture is the one under default state (v0.2.1)
+  - `./build/fdtest --alpha` — a premultiplied alpha ramp under a hard threshold turns exactly the discs at alpha ≥ 0.5; the output stays premultiplied and the surround transparent (v0.2.1)
+  - `./build/fdtest --negative` — every check against its broken model; each must fail (15: 12, plus `noRepeatGuard`, `stepAcross`, `noStateGuard` in v0.2.1)
   - `./build/fdtest --names` — no name over 16 characters, none duplicated
-  - `FDTEST_RENDERER=software ./build/fdtest --wipe` — any check on Apple's software renderer (CI's fallback)
-- Cost: `./build/fdtest --bench`
+  - `./build/fdtest --all` — every check but `--construct`
+  - `FDTEST_RENDERER=software ./build/fdtest --wipe` — any check on Apple's software renderer (CI's fallback). `verify.sh` runs `--repeats` and `--hostclock` on the GPU only: there the first draw takes 0.465 s and outruns `--hostclock`'s paced clock
+- `./build/fdtest --construct` (its own process, so run it alone): the process's first constructor under 1 ms and no log folder; then InitGL's first log line makes it, through a path with quotes in it
+- The repeat-draws film (verify.sh): `--pipe --size 320x180 --frames 360 --drift 2` with no input through every Update mode, once and with `--repeat 3`: the same SHA-256
+- Cost: `./build/fdtest --bench` (from v0.2.1 four more lines at 1920x1080, the card drifting 3 px a frame: one draw, three draws an instant, Stuck and Late moving every frame)
 - No dead controls: `python3 tools/sweep.py` (`--size WxH`, `--jobs N`, `--binary PATH`)
 - The mutation test: `tools/mutate.sh` (one character of the shipped GLSL or the model; a few minutes)
+- The Arena presets are current: verify.sh's "Arena presets" step runs the kit's
+  `arena_presets.py build . --check` (kit path overridable with `ARENA_PRESETS_KIT`;
+  skipped loudly without the backend checkout)
+
+## Arena presets
+- SW Flipdot (`presets/arena/Video Effects/SW Flipdot/`) has six, all Arena-only
+  (there is no Preset control): Factory Default, Slow Swing, Fine Diffused, Worn
+  Sign, Shiver Refresh, Station White. Ledger `FD01`
+  (`arena_presets_embed(flipdot_core … FD01)`).
+- **`presets/arena.json` is hand-written.** Edit it, then
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`
+  for `presets/arena/**.xml`, compiled in by `cmake/ArenaPresets.cmake`. Commit both:
+  the build only embeds the XML. Choices are by option NAME, looked up in
+  `presets/arena-schema.json`.
+- `keep`: Columns, Rows, Update, Interval, Audio, Mix, Opacity. Update Now and
+  Refresh All are events Arena doesn't list; the About block is never carried.
+- `presets/arena-schema.json` is `arena_presets.py harvest <worktree>` against a
+  running Arena; redo it when a control changes. `check` and `shots` need Arena
+  restarted on the new build.
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored by the
+  kit's `sync.sh`; edit the master. The constructor calls `installBundled`, which
+  writes only inside Arena/Avenue, once per process, and never deletes: keep preset
+  names stable once shipped.
 
 ## Notes
 - **The sign lives on the CPU** (`Sign.cpp`): every disc's side, motion and
@@ -58,6 +96,36 @@ parameter list.
   host's unit; only the frame's delta, clamped to 0.25 s, goes into the sign.
   Line L of a pass is visited L / Scan Rate after it started, to the double,
   inside whatever frame that falls in.
+- **A repeat draw steps nothing.** Resolume draws every instant 2+ times at one
+  SetTime. A draw whose host time moved < `kRepeatSeconds` (0.0005 s; raw units
+  until the unit is decided), not backwards, up to `kMaxRepeats` (8) in a row,
+  is a repeat: it copies the clip and draws the board from the last angles.
+  **Anything that advances state must sit inside ProcessOpenGL's `!repeat`
+  branch** (clock tick, onset frame, `decideUpdate`, means read-back,
+  `ForgetCommands`, `Advance`, `uploadAngles`). A regrid under a repeat still
+  applies (`Advance( 0 )`, no update). `demo/sign.js` ports it.
+- **The clock's unit switch carries on by the host step, never jumps.** On the
+  frame the unit is decided, `Clock` sets an offset so the reading moves by
+  that frame's host step from where the real clock left it; read raw, it
+  jumped ~499,000 s. Every check but `--hostclock` forces the unit and never
+  meets the switch.
+- **`HostGLState` (`GLState.h`) is the first thing in InitGL and
+  ProcessOpenGL**: the host's state saved and put back on every return
+  (viewport, clear and blend colour, blend/depth/cull/scissor, program, VAO,
+  array buffer, pack/unpack buffers, framebuffers, alignment, units 0-7), and
+  blend, depth, cull and scissor off, no pixel buffer bound, pack/unpack
+  alignment 4 for the passes. **Alignment 4 matters for an odd Columns**: the
+  read-back is Columns × 4 bytes a row, and at a host alignment of 8 the rows
+  skew and the last ones write past the buffer.
+- **The input is premultiplied.** The means pass takes the luma of the colour
+  as it arrives, never × alpha (v0.2.0 did, and darkened soft edges twice).
+- **The constructor must not spawn a shell.** `diag::init` only marks the log
+  wanted; the folder (mkdir(2), never `system()`) and the file wait for the
+  first line logged, InitGL's. Inside Arena/Avenue the constructor still writes
+  the presets (`installBundled`), and its logger `presetLog` calls
+  `diag::init` itself.
+- **Stuck and Late orders are cached per grid** (`Sign::seededOrder`); only a
+  regrid rebuilds them.
 - **The shader does no trigonometry.** cos and sin of each disc's angle and of
   the light are computed on the CPU in double: Apple's software renderer's
   `cos` is out by 1e-3 near edge-on.
@@ -103,6 +171,10 @@ parameter list.
   constructor, decideUpdate, uploadAngles or ProcessOpenGL: change
   `demo/sign.js` to match and run `demo/tools/check_port.sh` (needs node and
   c++). It cuts text out of Flipdot.h/.cpp by marker; a moved marker fails it.
+  `demo/tools/refsign.cpp` stubs `HostGLState` and the preset installer
+  (`installBundled`, `presetLog`), so anything new the constructor or
+  ProcessOpenGL calls needs a stub there too. From v0.2.1: 21 declarations,
+  1,095 frames over ten cases, a "Repeat draws" case among them.
 - Deploy: a push to `main` runs `.github/workflows/deploy.yml`; by hand,
   `cf-run npx wrangler deploy`. The host is a Worker ROUTE on a proxied
   `AAAA 100::` DNS record (the zone's custom domains are full); see
@@ -110,14 +182,21 @@ parameter list.
   `curl -s 'https://flipdot-demo.stoatworks-labs.com/?cb=1' | grep -o '<title>[^<]*'`.
 
 ## Not done yet
-- Never loaded into Resolume on macOS; on Windows the Arena gate passed 9 of 9
-  (software rendering). No real audio has reached it in a host.
-- No presets, no OpenFX port.
+- **In Resolume on macOS, only driven through REST**: v0.2.1 loaded in Arena 7.29,
+  all six presets listed and recalled exactly (`arena_presets.py check`) and drawn
+  as stills (`shots`), never checked moving. The v0.2.1 fixes are proven by the
+  harness, not watched in Arena. On Windows v0.1.0 passed the Arena gate 9 of 9
+  (software rendering); v0.2.1 on Windows: WINDOWS_PENDING. No real audio has
+  reached it in a host.
+- No OpenFX port, no Preset control (the six presets are Arena-only).
+- Released v0.2.0 (2026-10-20); v0.2.1 next (the Arena presets and the host
+  fixes).
 
 ## Diagnostics
 
 `source/Diag.{h,cpp}` — log file only, no crash handler (this runs inside
-Resolume). It records the GL driver, which shader failed, and whether audio
-reached the layer.
+Resolume). It records the GL driver, which shader failed, whether audio
+reached the layer, and what the preset installer did. The folder and file are
+made on the first line logged, never by `diag::init`.
 
     ~/Library/Logs/flipdot/flipdot.YYYY-MM-DD.log
