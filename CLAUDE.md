@@ -186,7 +186,7 @@ parameter list.
   all six presets listed and recalled exactly (`arena_presets.py check`) and drawn
   as stills (`shots`), never checked moving. The v0.2.1 fixes are proven by the
   harness, not watched in Arena. On Windows v0.1.0 passed the Arena gate 9 of 9
-  (software rendering); v0.2.1 on Windows: WINDOWS_PENDING. No real audio has
+  (software rendering); v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). No real audio has
   reached it in a host.
 - No OpenFX port, no Preset control (the six presets are Arena-only).
 - Released v0.2.0 (2026-10-20); v0.2.1 next (the Arena presets and the host

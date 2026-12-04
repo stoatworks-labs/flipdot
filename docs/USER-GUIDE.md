@@ -49,7 +49,7 @@ Resolume.*
 > that act only while discs are moving (Scan, Scan Rate, Update, Interval, Flip Time, Rebound,
 > Late) can't act on the gate's still carrier, where the sign settles once, so they weren't
 > tested there, and Audio wasn't tested (no sound device). The harness covers those.
-> v0.2.1 on Windows: WINDOWS_PENDING. Try it on a spare layer before you put it in a show.
+> v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
 
@@ -408,7 +408,7 @@ written.
   watched it moving in Arena's window. The plugin reads its input as premultiplied, which is what
   FFGL hands an effect, and takes Resolume's clock over from its own without a jump, but both are
   proven by the harness, not watched in Arena, and what the read-back costs inside a busy
-  composition is untested. v0.2.1 on Windows: WINDOWS_PENDING.
+  composition is untested. v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 - **No real audio has reached it in a host.** Onset's constants come from synthetic spectra.
 - **The sign's constants are chosen, not measured**: the constant-pull swing, the latch pulling
   back at twice the drive, the restitution, the light, the paint and the recess.

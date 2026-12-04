@@ -15,7 +15,7 @@
 > API: v0.2.1 loads in Arena 7.29, and its six presets are listed, recalled exactly and drawn
 > there as stills on a test picture, never watched moving. On Windows a v0.1.0 build passed the
 > fleet's Arena gate, 9 of 9, in Resolume Arena 7.27.1 on software rendering.
-> v0.2.1 on Windows: WINDOWS_PENDING. The numbers are under Status, below.
+> v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). The numbers are under Status, below.
 
 Your clip on an electromagnetic flip-dot sign, as an FFGL **effect** for Resolume Arena and
 Avenue. The discs swing over, bounce off their stops, and on an old sign a few of them have given
@@ -307,7 +307,7 @@ What isn't verified:
   The seven that act only while discs move (Scan, Scan Rate, Update,
   Interval, Flip Time, Rebound, Late) can't act on the gate's still carrier,
   where the sign settles once, and Audio wasn't tested (no sound device).
-  v0.2.1 on Windows: WINDOWS_PENDING.
+  v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 - **What the read-back costs inside Resolume** is unmeasured: the means are
   read back to the CPU with a synchronous `glReadPixels`, a stall once a
   frame in Continuous.

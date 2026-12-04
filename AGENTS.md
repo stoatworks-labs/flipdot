@@ -12,7 +12,7 @@ C++17 + GLSL 4.10, CMake, universal macOS `.bundle` and a Windows `.dll`
 under "Resolume's habits, found for v0.2.1" in the traps. **On macOS Resolume
 has only driven it through its REST API** (Arena 7.29: loads, presets listed,
 recalled and drawn as stills); v0.1.0 passed the Windows Arena gate (below);
-v0.2.1 on Windows: WINDOWS_PENDING.
+v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 
 `CLAUDE.md` is the command reference. This file is the *why*: the idea, every
 number in the harness and where its tolerance comes from, whether each would
@@ -731,7 +731,7 @@ repeat-draws film and the Arena presets step run only in `verify.sh`.
   Flip Time, Rebound, Late) annotated `inert` because the gate's still
   carrier settles the sign once and a settled sign is the same picture at any
   timing, Audio skipped (no sound device).
-  v0.2.1 on Windows: WINDOWS_PENDING.
+  v0.2.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 - **No real audio.** The detector's constants are splitflap's, from
   synthetic spectra; the bins' law is unmeasured and nothing assumes one.
 - **Premultiplied input is decided in code, not watched.** FFGL hands an
