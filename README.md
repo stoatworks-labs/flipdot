@@ -42,15 +42,15 @@ rather than captured from Resolume.*
 
 ## Download
 
-**[v0.2.0](https://github.com/stoatworks-labs/flipdot/releases/tag/v0.2.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.2.1](https://github.com/stoatworks-labs/flipdot/releases/tag/v0.2.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`flipdot-0.2.0-macos-universal.dmg`](https://github.com/stoatworks-labs/flipdot/releases/download/v0.2.0/flipdot-0.2.0-macos-universal.dmg) | 236 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`flipdot-macos-universal.zip`](https://github.com/stoatworks-labs/flipdot/releases/latest/download/flipdot-macos-universal.zip) | 196 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`flipdot-0.2.1-macos-universal.dmg`](https://github.com/stoatworks-labs/flipdot/releases/download/v0.2.1/flipdot-0.2.1-macos-universal.dmg) | 280 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`flipdot-macos-universal.zip`](https://github.com/stoatworks-labs/flipdot/releases/latest/download/flipdot-macos-universal.zip) | 232 KB |
 
 </details>
 
@@ -59,8 +59,8 @@ rather than captured from Resolume.*
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`flipdot-0.2.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/flipdot/releases/download/v0.2.0/flipdot-0.2.0-windows-x86_64-setup.exe) | 229 KB |
-| x64 · .zip archive | [`flipdot-windows-x86_64.zip`](https://github.com/stoatworks-labs/flipdot/releases/latest/download/flipdot-windows-x86_64.zip) | 121 KB |
+| x64 · .exe installer | [`flipdot-0.2.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/flipdot/releases/download/v0.2.1/flipdot-0.2.1-windows-x86_64-setup.exe) | 275 KB |
+| x64 · .zip archive | [`flipdot-windows-x86_64.zip`](https://github.com/stoatworks-labs/flipdot/releases/latest/download/flipdot-windows-x86_64.zip) | 149 KB |
 
 </details>
 
